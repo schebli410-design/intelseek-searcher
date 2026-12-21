@@ -2,7 +2,6 @@ import os
 import re
 import json
 import datetime
-import asyncio
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -24,10 +23,9 @@ UNLIMITED_ROLES = {
     int(os.getenv("UNLIMITED_ROLE_2")),
 }
 
-# --- Stockage persistant Render ---
-DATA_DIR = os.getenv("DATA_DIR", "/data")
-os.makedirs(DATA_DIR, exist_ok=True)
-DB_FILE = os.path.join(DATA_DIR, "credits_db.json")
+# --- Stockage local dans le dossier du projet (PAS de /data) ---
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_FILE = os.path.join(BASE_DIR, "credits_db.json")
 
 def load_db():
     if not os.path.exists(DB_FILE):
@@ -302,7 +300,6 @@ async def panel(ctx):
         embed.set_image(url=IMAGE_URL)
     embed.set_footer(text="BreachScan API v1 • Thème noir IntelSeek")
 
-    # ✅ Envoi dans le salon où la commande est tapée
     await ctx.send(embed=embed, view=PanelView())
 
 @bot.event
@@ -328,6 +325,5 @@ def run_health_server():
 
 # --- Lancement ---
 if __name__ == "__main__":
-    # Démarre le serveur HTTP en arrière-plan pour Render
     threading.Thread(target=run_health_server, daemon=True).start()
     bot.run(TOKEN)
