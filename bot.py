@@ -23,7 +23,7 @@ UNLIMITED_ROLES = {
     int(os.getenv("UNLIMITED_ROLE_2")),
 }
 
-# --- Stockage local dans le dossier du projet (PAS de /data) ---
+# --- Stockage local ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_FILE = os.path.join(BASE_DIR, "credits_db.json")
 
@@ -64,16 +64,11 @@ def use_credit(user_id):
 def has_unlimited_role(member: discord.Member):
     return any(role.id in UNLIMITED_ROLES for role in member.roles)
 
-# --- Filtre anti-liens ---
-LINK_REGEX = re.compile(
-    r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\S+)",
-    re.IGNORECASE
-)
+LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\S+)", re.IGNORECASE)
 
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
-# --- Modules API ---
 MODULES = {
     "all": {"label": "Tout (All)", "desc": "Recherche sur toutes les bases en même temps.", "example": "email, nom, IP, pseudo"},
     "email": {"label": "Email", "desc": "Recherche par adresse email (désactivé pour l'instant).", "example": "cible@exemple.com"},
@@ -102,7 +97,6 @@ MODULES = {
     "osint": {"label": "OSINT", "desc": "Recherche multi-sources.", "example": "pseudo, email, tel"},
 }
 
-# --- API call ---
 async def api_request(endpoint, params=None):
     headers = {"Authorization": f"Bearer {API_KEY}"}
     async with aiohttp.ClientSession() as session:
@@ -110,67 +104,35 @@ async def api_request(endpoint, params=None):
             data = await resp.json()
             return resp.status, data
 
-# --- Modal Recherche ---
 class RequestModal(discord.ui.Modal):
     def __init__(self, module_key):
         module = MODULES[module_key]
         super().__init__(title=f"Requête : {module['label']}")
         self.module_key = module_key
-        self.query = discord.ui.TextInput(
-            label="Cible",
-            placeholder=module["example"],
-            required=True
-        )
+        self.query = discord.ui.TextInput(label="Cible", placeholder=module["example"], required=True)
         self.add_item(self.query)
 
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user
-
-        if not has_unlimited_role(member):
-            if not use_credit(member.id):
-                embed = discord.Embed(
-                    title="❌ Crédits épuisés",
-                    description="Tu as utilisé ton crédit de recherche pour aujourd'hui.\nReviens demain ou demande un rôle illimité.",
-                    color=discord.Color.black()
-                )
-                await interaction.response.send_message(embed=embed, ephemeral=True)
-                return
+        if not has_unlimited_role(member) and not use_credit(member.id):
+            embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé ton crédit de recherche pour aujourd'hui.", color=discord.Color.black())
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
 
         await interaction.response.defer(ephemeral=True)
-        status, data = await api_request("/search", params={
-            "type": self.module_key,
-            "query": self.query.value,
-            "limit": 100
-        })
+        status, data = await api_request("/search", params={"type": self.module_key, "query": self.query.value, "limit": 100})
 
         if not data.get("success"):
-            embed = discord.Embed(
-                title="❌ Erreur API",
-                description=f"Code : `{data.get('code')}`\nMessage : {data.get('error')}",
-                color=discord.Color.black()
-            )
+            embed = discord.Embed(title="❌ Erreur API", description=f"Code : `{data.get('code')}`\nMessage : {data.get('error')}", color=discord.Color.black())
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
-        results = data.get("results", [])
-        total = data.get("total", 0)
-        credits = data.get("credits_left", "N/A")
-
-        embed = discord.Embed(
-            title=f"🕵️ Résultats — {self.query.value}",
-            description=f"Module : **{self.module_key}**\nTotal : **{total}**\nCrédits API restants : **{credits}**",
-            color=discord.Color.black()
-        )
+        results, total, credits = data.get("results", []), data.get("total", 0), data.get("credits_left", "N/A")
+        embed = discord.Embed(title=f"🕵️ Résultats — {self.query.value}", description=f"Module : **{self.module_key}**\nTotal : **{total}**\nCrédits API restants : **{credits}**", color=discord.Color.black())
         for item in results[:10]:
-            dataset = item.get("dataset", "Inconnu")
-            info = str(item.get("data", {}))
-            if len(info) > 900:
-                info = info[:897] + "..."
+            dataset, info = item.get("dataset", "Inconnu"), str(item.get("data", {}))
+            if len(info) > 900: info = info[:897] + "..."
             embed.add_field(name=f"📄 {dataset}", value=f"```json\n{info}\n```", inline=False)
-
-        if total > 10:
-            embed.set_footer(text=f"... et {total - 10} autres résultats.")
-
         await interaction.followup.send(embed=embed, ephemeral=True)
 
 class RequestModalButton(discord.ui.View):
@@ -182,69 +144,46 @@ class RequestModalButton(discord.ui.View):
     async def open_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(RequestModal(self.module_key))
 
-# --- Select des modules ---
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
-        options = [
-            discord.SelectOption(label=m["label"], value=key, description=m["desc"][:100])
-            for key, m in list(MODULES.items())[:25]
-        ]
+        options = [discord.SelectOption(label=m["label"], value=key, description=m["desc"][:100]) for key, m in list(MODULES.items())[:25]]
         super().__init__(placeholder="🔍 Choisir un module...", min_values=1, max_values=1, options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction):
         key = self.values[0]
         m = MODULES[key]
-        embed = discord.Embed(
-            title=f"📂 {m['label']}",
-            description=m["desc"],
-            color=discord.Color.black()
-        )
+        embed = discord.Embed(title=f"📂 {m['label']}", description=m["desc"], color=discord.Color.black())
         embed.add_field(name="Format attendu", value=f"`{m['example']}`", inline=False)
-        embed.add_field(name="Utilisation", value="Clique sur le bouton ci-dessous pour saisir ta requête.", inline=False)
-        if IMAGE_URL:
-            embed.set_thumbnail(url=IMAGE_URL)
+        if IMAGE_URL: embed.set_thumbnail(url=IMAGE_URL)
         await interaction.response.send_message(embed=embed, view=RequestModalButton(key), ephemeral=True)
 
-# --- Modal Avis ---
 class ReviewModal(discord.ui.Modal, title="📝 Donner ton avis"):
     def __init__(self):
         super().__init__()
         self.note = discord.ui.TextInput(label="Note sur 10", placeholder="Ex: 9", min_length=1, max_length=2, required=True)
-        self.commentaire = discord.ui.TextInput(
-            label="Commentaire",
-            placeholder="Ton avis sur le service (sans liens)",
-            style=discord.TextStyle.paragraph,
-            max_length=500,
-            required=True
-        )
+        self.commentaire = discord.ui.TextInput(label="Commentaire", placeholder="Ton avis (sans liens)", style=discord.TextStyle.paragraph, max_length=500, required=True)
         self.add_item(self.note)
         self.add_item(self.commentaire)
 
     async def on_submit(self, interaction: discord.Interaction):
         if not self.note.value.isdigit() or not (0 <= int(self.note.value) <= 10):
-            await interaction.response.send_message("❌ La note doit être un nombre entre 0 et 10.", ephemeral=True)
+            await interaction.response.send_message("❌ Note entre 0 et 10.", ephemeral=True)
             return
         if contains_forbidden_link(self.commentaire.value):
-            await interaction.response.send_message(
-                "❌ Les liens et invitations (discord.gg, .gg, /exemple, http...) sont interdits dans les avis.",
-                ephemeral=True
-            )
+            await interaction.response.send_message("❌ Liens interdits dans les avis.", ephemeral=True)
             return
         channel = interaction.client.get_channel(REVIEW_CHANNEL_ID)
-        if channel is None:
+        if not channel:
             await interaction.response.send_message("❌ Salon des avis introuvable.", ephemeral=True)
             return
         embed = discord.Embed(title="⭐ Nouvel Avis", color=discord.Color.black())
         embed.set_author(name=str(interaction.user), icon_url=interaction.user.display_avatar.url)
         embed.add_field(name="Note", value=f"**{self.note.value}/10**", inline=True)
         embed.add_field(name="Commentaire", value=self.commentaire.value, inline=False)
-        embed.set_footer(text="IntelSeek #2k27 — Avis client")
-        if IMAGE_URL:
-            embed.set_thumbnail(url=IMAGE_URL)
+        if IMAGE_URL: embed.set_thumbnail(url=IMAGE_URL)
         await channel.send(embed=embed)
-        await interaction.response.send_message("✅ Merci ! Ton avis a bien été envoyé.", ephemeral=True)
+        await interaction.response.send_message("✅ Merci ! Avis envoyé.", ephemeral=True)
 
-# --- Vue UNIQUE du panel (Select + Boutons) ---
 class PanelView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
@@ -254,26 +193,15 @@ class PanelView(discord.ui.View):
     async def credits_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         member = interaction.user
         if has_unlimited_role(member):
-            embed = discord.Embed(
-                title="💳 Tes crédits",
-                description="♾️ **Recherches illimitées** (rôle illimité détecté).",
-                color=discord.Color.black()
-            )
+            embed = discord.Embed(title="💳 Tes crédits", description="♾️ **Recherches illimitées**.", color=discord.Color.black())
         else:
-            credits = get_user_credits(member.id)
-            embed = discord.Embed(
-                title="💳 Tes crédits",
-                description=f"Il te reste **{credits}** recherche(s) aujourd'hui.\n🔄 Rechargement toutes les 24h.",
-                color=discord.Color.black()
-            )
-        embed.set_footer(text="IntelSeek #2k27")
+            embed = discord.Embed(title="💳 Tes crédits", description=f"Il te reste **{get_user_credits(member.id)}** recherche(s) aujourd'hui.", color=discord.Color.black())
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @discord.ui.button(label="⭐ Avis", style=discord.ButtonStyle.secondary, custom_id="panel_review", row=1)
     async def review_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(ReviewModal())
 
-# --- Bot ---
 class IntelSeekBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
@@ -281,13 +209,13 @@ class IntelSeekBot(commands.Bot):
         super().__init__(command_prefix="+", intents=intents)
 
     async def setup_hook(self):
+        # Sync slash commands globalement
         await self.tree.sync()
-        print("✅ Commandes synchronisées.")
+        print("✅ Slash commands synchronisées.")
 
 bot = IntelSeekBot()
 
-@bot.command(name="panel")
-async def panel(ctx):
+def build_panel_embed():
     embed = discord.Embed(
         title="🕵️‍♂️ INTELSEEK #2k27",
         description="Bienvenue sur le panel **IntelSeek**.\n\n"
@@ -299,31 +227,36 @@ async def panel(ctx):
     if IMAGE_URL:
         embed.set_image(url=IMAGE_URL)
     embed.set_footer(text="BreachScan API v1 • Thème noir IntelSeek")
+    return embed
 
-    await ctx.send(embed=embed, view=PanelView())
+# --- Commande préfixe (+panel) ---
+@bot.command(name="panel")
+async def panel(ctx):
+    print(f"📥 Commande +panel reçue dans {ctx.channel.name} par {ctx.author}")
+    await ctx.send(embed=build_panel_embed(), view=PanelView())
+
+# --- Commande slash (/panel) ---
+@bot.tree.command(name="panel", description="Ouvrir le panel IntelSeek")
+async def slash_panel(interaction: discord.Interaction):
+    await interaction.response.send_message(embed=build_panel_embed(), view=PanelView())
 
 @bot.event
 async def on_ready():
     print(f"✅ Connecté en tant que {bot.user}")
-    print("💰 Système de crédits chargé.")
-    print("🛡️ Filtre anti-liens actif.")
+    print(f"📡 Présent sur {len(bot.guilds)} serveur(s)")
 
-# --- Serveur HTTP pour Render (Health Check) ---
+# --- Health server Render ---
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"IntelSeek bot is alive")
-
-    def log_message(self, *args):
-        pass
+    def log_message(self, *args): pass
 
 def run_health_server():
     port = int(os.getenv("PORT", 10000))
-    server = HTTPServer(("0.0.0.0", port), HealthHandler)
-    server.serve_forever()
+    HTTPServer(("0.0.0.0", port), HealthHandler).serve_forever()
 
-# --- Lancement ---
 if __name__ == "__main__":
     threading.Thread(target=run_health_server, daemon=True).start()
     bot.run(TOKEN)
