@@ -63,6 +63,14 @@ def use_credit(user_id):
         return True
     return False
 
+def refund_credit(user_id):
+    db = load_db()
+    uid = str(user_id)
+    today = datetime.date.today().isoformat()
+    if uid in db and db[uid].get("date") == today:
+        db[uid]["credits"] = db[uid].get("credits", 0) + 1
+        save_db(db)
+
 def has_unlimited_role(member: discord.Member):
     return any(role.id in UNLIMITED_ROLES for role in member.roles)
 
@@ -101,7 +109,7 @@ MODULES = {
 
 async def api_request(endpoint, params=None):
     headers = {"Authorization": f"Bearer {API_KEY}"}
-    timeout = aiohttp.ClientTimeout(total=20)
+    timeout = aiohttp.ClientTimeout(total=25)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(f"{BASE_URL}{endpoint}", headers=headers, params=params) as resp:
@@ -109,12 +117,24 @@ async def api_request(endpoint, params=None):
                 try:
                     data = json.loads(text)
                 except Exception:
-                    return resp.status, {"success": False, "code": f"HTTP_{resp.status}", "error": text[:300]}
+                    return resp.status, {
+                        "success": False,
+                        "code": f"HTTP_{resp.status}",
+                        "error": "L'API est temporairement indisponible. Réessaie dans quelques minutes."
+                    }
                 return resp.status, data
     except asyncio.TimeoutError:
-        return 408, {"success": False, "code": "TIMEOUT", "error": "L'API n'a pas répondu à temps."}
-    except Exception as e:
-        return 500, {"success": False, "code": "CLIENT_ERROR", "error": str(e)}
+        return 408, {
+            "success": False,
+            "code": "TIMEOUT",
+            "error": "L'API n'a pas répondu à temps. Réessaie plus tard."
+        }
+    except Exception:
+        return 500, {
+            "success": False,
+            "code": "CLIENT_ERROR",
+            "error": "Erreur réseau. Réessaie plus tard."
+        }
 
 # --- Outils ---
 def flatten_dict(d, parent_key="", sep="_"):
@@ -292,10 +312,9 @@ class UniversalPaginator(discord.ui.View):
             self.update_buttons()
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
-# --- Fonction commune pour exécuter et répondre ---
+# --- Fonction commune de recherche ---
 async def execute_search(interaction: discord.Interaction, module_key: str, query_str: str):
     try:
-        # 1. Répondre IMMÉDIATEMENT pour éviter l'expiration en 3 secondes
         await interaction.response.defer(ephemeral=True)
 
         status, data = await api_request("/search", params={
@@ -305,11 +324,17 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
         })
 
         if not data.get("success"):
-            code = data.get("code", f"HTTP_{status}")
+            code = data.get("code", "")
+            if code in ("TIMEOUT", "CLIENT_ERROR") or code.startswith("HTTP_502") or code.startswith("HTTP_503") or code.startswith("HTTP_504"):
+                refund_credit(interaction.user.id)
+
             err = data.get("error", "Erreur inconnue")
+            if len(err) > 300:
+                err = err[:297] + "..."
+
             embed = discord.Embed(
                 title="❌ Erreur API",
-                description=f"Code : `{code}`\nMessage : {err}",
+                description=f"Code : `{data.get('code')}`\nMessage : {err}",
                 color=BLACK
             )
             await interaction.followup.send(embed=embed, ephemeral=True)
@@ -319,7 +344,9 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
         total = data.get("total", 0)
         credits = data.get("credits_left", "N/A")
 
+        # Aucun résultat -> remboursement du crédit utilisateur
         if not results or total == 0:
+            refund_credit(interaction.user.id)
             embed = discord.Embed(
                 title="❌ Aucun résultat",
                 description=f"Aucune fiche trouvée pour : `{query_str}`",
@@ -344,7 +371,7 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
         await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
 
     except Exception as e:
-        # Toujours répondre en cas d'erreur inattendue
+        refund_credit(interaction.user.id)
         try:
             embed = discord.Embed(
                 title="❌ Erreur interne",
@@ -405,6 +432,7 @@ class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
         if self.age.value.strip(): parts.append(self.age.value.strip())
 
         if not parts:
+            refund_credit(interaction.user.id)
             await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
             return
 
