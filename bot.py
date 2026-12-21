@@ -69,7 +69,7 @@ LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
-# --- Modules ACTIFS uniquement ---
+# --- Modules ACTIFS ---
 MODULES = {
     "all": {"label": "Tout (All)", "desc": "Toutes les bases en même temps.", "example": "nom, email, IP, pseudo"},
     "identite": {"label": "Identité (Nom)", "desc": "Nom + prénom.", "example": "Jean Dupont"},
@@ -105,55 +105,69 @@ async def api_request(endpoint, params=None):
             data = await resp.json()
             return resp.status, data
 
-# --- Formatage des résultats style IntelSeek ---
+# --- Outils ---
 def get_field(d, keys, default="N/A"):
     for k in keys:
         if k in d and d[k]:
             return str(d[k])
     return default
 
-def detect_parents(primary_data, all_results):
-    """
-    Détecte les fiches parents/allocataires :
-    même téléphone ou même adresse, mais nom différent et âge/naissance différent.
-    """
-    parents = []
-    nom_p = str(primary_data.get("nom", "")).upper()
-    prenom_p = str(primary_data.get("prenom", "")).upper()
-    tel_p = str(primary_data.get("telephone", "") or primary_data.get("telephones", ""))
-    adresse_p = str(primary_data.get("adresse", "")).upper()
-    naissance_p = str(primary_data.get("naissance", ""))
+def calc_age(naissance_str):
+    if not naissance_str or naissance_str == "N/A":
+        return "N/A"
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y/%m/%d"):
+        try:
+            d = datetime.datetime.strptime(naissance_str[:10], fmt).date()
+            today = datetime.date.today()
+            age = today.year - d.year - ((today.month, today.day) < (d.month, d.day))
+            return f"{age} ans"
+        except Exception:
+            continue
+    return "N/A"
 
-    for item in all_results:
+def get_primary_identity(d):
+    nom = get_field(d, ["nom", "nom_famille", "lastname"]).upper()
+    prenom = get_field(d, ["prenom", "firstname"]).upper()
+    naissance = get_field(d, ["naissance", "date_naissance", "birth"])
+    age = calc_age(naissance)
+    tel = get_field(d, ["telephone", "telephones", "tel", "phone"])
+    adresse = get_field(d, ["adresse", "address"]).upper()
+    return {"nom": nom, "prenom": prenom, "naissance": naissance, "age": age, "tel": tel, "adresse": adresse}
+
+def classify_results(all_results):
+    """
+    Sépare la fiche principale et classe les autres en 'Allocataires / Parents probables'
+    selon : même adresse, même téléphone, ou même nom de famille avec âge différent.
+    """
+    if not all_results:
+        return None, []
+    primary = all_results[0].get("data", {})
+    p = get_primary_identity(primary)
+    parents = []
+
+    for item in all_results[1:]:
         d = item.get("data", {})
         if not isinstance(d, dict):
             continue
+        c = get_primary_identity(d)
+        score = 0
+        if p["tel"] and p["tel"] != "None" and p["tel"] == c["tel"]:
+            score += 2
+        if p["adresse"] and p["adresse"] != "NONE" and p["adresse"] == c["adresse"]:
+            score += 2
+        if p["nom"] and p["nom"] == c["nom"] and p["prenom"] != c["prenom"]:
+            score += 1
+        if score >= 2:
+            parents.append((score, d))
+    parents.sort(key=lambda x: -x[0])
+    return primary, [d for _, d in parents]
 
-        nom_d = str(d.get("nom", "")).upper()
-        prenom_d = str(d.get("prenom", "")).upper()
-        tel_d = str(d.get("telephone", "") or d.get("telephones", ""))
-        adresse_d = str(d.get("adresse", "")).upper()
-        naissance_d = str(d.get("naissance", ""))
-
-        # Ignore la fiche principale
-        if nom_d == nom_p and prenom_d == prenom_p:
-            continue
-
-        # Critères : même téléphone OU même adresse
-        same_tel = tel_p and tel_p != "None" and tel_p == tel_d
-        same_adr = adresse_p and adresse_p != "NONE" and adresse_p == adresse_d
-
-        if same_tel or same_adr:
-            # Vérifie que c'est une personne différente (nom ou naissance différent)
-            if nom_d != nom_p or naissance_d != naissance_p:
-                parents.append(d)
-    return parents
-
-def format_fiche(d):
-    """Formate une fiche en texte style IntelSeek."""
+# --- Formats ---
+def format_fiche(d, source_name):
     nom = get_field(d, ["nom", "nom_famille", "lastname"])
     prenom = get_field(d, ["prenom", "firstname"])
     naissance = get_field(d, ["naissance", "date_naissance", "birth"])
+    age = calc_age(naissance)
     genre = get_field(d, ["genre", "sexe", "gender"])
     situation = get_field(d, ["situation", "statut"])
     email = get_field(d, ["email", "mail"])
@@ -164,10 +178,13 @@ def format_fiche(d):
     matricule = get_field(d, ["matricule", "matricule_db", "id"])
     qualite = get_field(d, ["qualite", "civilité", "title"])
 
-    lines = [
+    return "\n".join([
+        f"Source            {source_name}",
+        "─" * 34,
         f"[+] Nom               : {nom}",
         f"[+] Prénom            : {prenom}",
         f"[+] Naissance         : {naissance}",
+        f"[+] Âge               : {age}",
         f"[+] Genre             : {genre}",
         f"[+] Situation         : {situation}",
         f"[+] Email             : {email}",
@@ -177,26 +194,57 @@ def format_fiche(d):
         f"[+] Ville             : {ville}",
         f"[+] Matricule DB     : {matricule}",
         f"[+] Qualité           : {qualite}",
-    ]
-    return "\n".join(lines)
+    ])
 
 def format_parent(p):
-    """Formate une fiche parent/allocataire."""
     nom = get_field(p, ["nom", "nom_famille"])
     prenom = get_field(p, ["prenom", "firstname"])
+    naissance = get_field(p, ["naissance", "date_naissance"])
+    age = calc_age(naissance)
     creation = get_field(p, ["creation", "date_creation"])
     id_orig = get_field(p, ["id_original", "id_orig", "id"])
     structure = get_field(p, ["nom_structure", "structure"])
     nom_complet = f"{prenom} {nom}".strip()
 
-    lines = [
+    return "\n".join([
         f"[+] Nom Alloc.        : {nom}",
         f"[+] Prénom Alloc.     : {prenom}",
+        f"[+] Âge               : {age}",
         f"[+] Création          : {creation}",
         f"[+] Id Original       : {id_orig}",
         f"[+] Nom Structure     : {structure}",
         f"[+] Nom Complet       : {nom_complet}",
-    ]
+    ])
+
+def format_social_result(d, module_key):
+    """Format lisible et rangé pour Discord / réseaux sociaux."""
+    lines = []
+    priority = ["username", "pseudo", "handle", "id", "discord_id", "email", "phone", "telephone",
+                "created_at", "created", "avatar", "bio", "servers", "guilds", "roblox", "linked"]
+    used = set()
+    for key in priority:
+        if key in d and d[key]:
+            lines.append(f"[+] {key.capitalize()} : {d[key]}")
+            used.add(key)
+    for k, v in d.items():
+        if k not in used:
+            lines.append(f"[+] {k.capitalize()} : {v}")
+    return "\n".join(lines)
+
+def format_dataset_block(items):
+    lines = []
+    for d in items[:5]:
+        if isinstance(d, dict):
+            parts = []
+            for k, v in list(d.items())[:8]:
+                if isinstance(v, (dict, list)):
+                    v = str(v)
+                if len(str(v)) > 80:
+                    v = str(v)[:77] + "..."
+                parts.append(f"{k} = {v}")
+            lines.append(" | ".join(parts))
+        else:
+            lines.append(str(d)[:200])
     return "\n".join(lines)
 
 class RequestModal(discord.ui.Modal):
@@ -214,6 +262,7 @@ class RequestModal(discord.ui.Modal):
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
+
         status, data = await api_request("/search", params={"type": self.module_key, "query": self.query.value, "limit": 100})
 
         if not data.get("success"):
@@ -225,36 +274,82 @@ class RequestModal(discord.ui.Modal):
         total = data.get("total", 0)
         credits = data.get("credits_left", "N/A")
 
-        if not results:
-            embed = discord.Embed(title="🔍 Aucun résultat", description=f"Aucune fiche trouvée pour `{self.query.value}`.", color=BLACK)
+        if not results or total == 0:
+            embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour `{self.query.value}`.", color=BLACK)
+            embed.set_footer(text=f"IntelSeek • Crédits API : {credits}")
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
-        # Prend la première fiche comme principale
-        primary = results[0].get("data", {})
-        parents = detect_parents(primary, results)
+        # --- IDENTITE : format DB + allocataires/âge ---
+        if self.module_key == "identite":
+            primary, parents = classify_results(results)
+            source_name = results[0].get("dataset", "BASE").upper()
+            output = format_fiche(primary, source_name) + "\n"
+            if parents:
+                output += f"\n{'─'*34}\nAllocataires / Parents\n{'─'*34}\n"
+                for p in parents[:5]:
+                    output += format_parent(p) + "\n"
 
-        # Construction du bloc principal
-        main_block = format_fiche(primary)
-        output = f"Source            MY DB\n{'─'*34}\n{main_block}\n"
+            chunks = [output[i:i+1900] for i in range(0, len(output), 1900)]
+            for idx, chunk in enumerate(chunks):
+                embed = discord.Embed(
+                    title=f"🕵️ Identité — {self.query.value}" if idx == 0 else "🕵️ Suite",
+                    description=f"```\n{chunk}\n```",
+                    color=BLACK
+                )
+                embed.set_footer(text=f"IntelSeek • Total : {total} • Crédits API : {credits}")
+                await interaction.followup.send(embed=embed, ephemeral=True)
+            return
 
-        # Ajout des parents / allocataires
-        if parents:
-            output += f"\n{'─'*34}\nParent / Allocataire\n{'─'*34}\n"
-            for p in parents[:5]: # max 5 parents pour éviter la limite Discord
-                output += format_parent(p) + "\n"
+        # --- RESEAUX SOCIAUX / DISCORD : format rangé ---
+        if self.module_key in ("discord", "discord2", "discord-history", "pseudo", "snapchat", "snapchat2", "tiktok", "youtube", "twitch", "reddit", "github", "fivem", "roblox", "minecraft", "minecraft2", "xbox", "medal"):
+            grouped = {}
+            for item in results:
+                ds = item.get("dataset", "Inconnu")
+                grouped.setdefault(ds, []).append(item.get("data", {}))
 
-        # Découpage si dépasse 1900 caractères
-        chunks = [output[i:i+1900] for i in range(0, len(output), 1900)]
-
-        for idx, chunk in enumerate(chunks):
             embed = discord.Embed(
-                title=f"🕵️ Résultats — {self.query.value}" if idx == 0 else "🕵️ Suite des résultats",
-                description=f"```\n{chunk}\n```",
+                title=f"🕵️ {MODULES[self.module_key]['label']} — {self.query.value}",
+                description=f"Total : **{total}** • Crédits API : **{credits}**",
                 color=BLACK
             )
-            embed.set_footer(text=f"Module : {self.module_key} • Total : {total} • Crédits API : {credits}")
+            for ds, items in list(grouped.items())[:8]:
+                block = format_social_result(items[0], self.module_key)
+                if len(block) > 900:
+                    block = block[:897] + "..."
+                embed.add_field(
+                    name=f"📄 {ds} ({len(items)})",
+                    value=f"```\n{block}\n```",
+                    inline=False
+                )
+            embed.set_footer(text=f"IntelSeek • Total : {total} • Crédits API : {credits}")
             await interaction.followup.send(embed=embed, ephemeral=True)
+            return
+
+        # --- AUTRES (DB, etc.) : classement par dataset ---
+        grouped = {}
+        for item in results:
+            ds = item.get("dataset", "Inconnu")
+            grouped.setdefault(ds, []).append(item.get("data", {}))
+
+        embed = discord.Embed(
+            title=f"🕵️ Résultats — {self.query.value}",
+            description=f"Module : **{self.module_key}**\nTotal : **{total}** • Crédits API : **{credits}**",
+            color=BLACK
+        )
+        shown = 0
+        for ds, items in grouped.items():
+            if shown >= 10:
+                break
+            block = format_dataset_block(items)
+            if len(block) > 1000:
+                block = block[:997] + "..."
+            embed.add_field(name=f"📄 {ds} ({len(items)})", value=f"```\n{block}\n```", inline=False)
+            shown += 1
+
+        if total > 10:
+            embed.set_footer(text=f"... et {total - 10} autres résultats • IntelSeek • Crédits API : {credits}")
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
 class RequestModalButton(discord.ui.View):
     def __init__(self, module_key):
@@ -333,7 +428,7 @@ def build_panel_embed():
                     "⭐ **Avis** : donner ton avis.",
         color=BLACK
     )
-    embed.set_footer(text="BreachScan API v1 • Thème noir IntelSeek")
+    embed.set_footer(text="IntelSeek • Thème noir")
     return embed
 
 @bot.command(name="panel")
