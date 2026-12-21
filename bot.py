@@ -154,10 +154,11 @@ EMOJI_MAP = {
     "id": "🆔", "user_id": "🆔", "discord_id": "🆔",
     "username": "🏷️", "pseudo": "🏷️", "display_name": "🏷️",
     "created_at": "📅", "latest_post_date": "📅", "occupation": "💼",
-    "metro": "📍", "criteria": "🔎", "fallback": "♻️",
+    "metro": "📍", "criteria": "🔎", "fallback": "♻️", "genre": "⚧", "sexe": "⚧",
+    "situation": "📌", "statut": "📌", "qualite": "👤", "matricule": "🆔",
 }
 
-# --- Panel unique paginé (100% copiable, aéré, rapide) ---
+# --- Panel unique paginé (100% copiable, format demandé, ultra rapide) ---
 class UniversalPaginator(discord.ui.View):
     def __init__(self, records, query, credits, total, module_key):
         super().__init__(timeout=None)
@@ -192,12 +193,13 @@ class UniversalPaginator(discord.ui.View):
         data = rec.get("data", {})
         clean = extract_clean_record({"data": data})
 
+        # Construction exacte du bloc demandé :
+        # 1 backtick au début, critères collés les uns aux autres, 1 backtick à la fin
         lines = []
         lines.append("`")
+        lines.append(f"🕵️ {MODULES[self.module_key]['label']} — {self.query}")
         lines.append(f"📄 Panel • {idx+1}/{len(self.records)}")
-        lines.append("")
         lines.append(f"📁 Source : {ds}")
-        lines.append("")
 
         if self.module_key == "identite":
             nom = get_valid_field(clean, ["nom", "nom_famille", "lastname"])
@@ -216,62 +218,42 @@ class UniversalPaginator(discord.ui.View):
 
             if nom or prenom:
                 lines.append(f"📛 Nom & Prénom : {(nom or '')} {(prenom or '')}".strip())
-                lines.append("")
             if qualite:
                 lines.append(f"👤 Qualité : {qualite}")
-                lines.append("")
             if naissance:
                 l = f"🎂 Naissance : {naissance}"
                 if age:
                     l += f" ({age})"
                 lines.append(l)
-                lines.append("")
             elif age:
                 lines.append(f"🎂 Âge : {age}")
-                lines.append("")
             if genre:
                 lines.append(f"⚧ Genre : {genre}")
-                lines.append("")
             if situation:
                 lines.append(f"📌 Situation : {situation}")
-                lines.append("")
             if email:
                 lines.append(f"📧 Email : {email}")
-                lines.append("")
             if tel:
                 lines.append(f"📞 Téléphone : {tel}")
-                lines.append("")
             if adresse:
                 lines.append(f"🏠 Adresse : {adresse}")
-                lines.append("")
             if cp:
                 lines.append(f"📮 Code postal : {cp}")
-                lines.append("")
             if ville:
                 lines.append(f"🏙️ Ville : {ville}")
-                lines.append("")
             if matricule:
                 lines.append(f"🆔 Matricule DB : {matricule}")
-                lines.append("")
         else:
             for k, v in clean.items():
                 label = k.replace("_", " ").capitalize()
                 emoji = EMOJI_MAP.get(k.lower(), "▫️")
                 lines.append(f"{emoji} {label} : {v}")
-                lines.append("")
 
-        if lines and lines[-1] == "":
-            lines.pop()
-        lines.append("")
+        lines.append(f"IntelSeek • Total : {self.total} • Crédits API : {self.credits}")
         lines.append("`")
 
         desc = "\n".join(lines)
-        embed = discord.Embed(
-            title=f"🕵️ {MODULES[self.module_key]['label']} — {self.query}",
-            description=desc,
-            color=BLACK
-        )
-        embed.set_footer(text=f"IntelSeek • Total : {self.total} • Crédits API : {self.credits}")
+        embed = discord.Embed(description=desc, color=BLACK)
         self._cache[idx] = embed
         return embed
 
