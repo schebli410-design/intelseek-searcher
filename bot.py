@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import asyncio
 import datetime
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -100,10 +101,20 @@ MODULES = {
 
 async def api_request(endpoint, params=None):
     headers = {"Authorization": f"Bearer {API_KEY}"}
-    async with aiohttp.ClientSession() as session:
-        async with session.get(f"{BASE_URL}{endpoint}", headers=headers, params=params) as resp:
-            data = await resp.json()
-            return resp.status, data
+    timeout = aiohttp.ClientTimeout(total=20)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(f"{BASE_URL}{endpoint}", headers=headers, params=params) as resp:
+                text = await resp.text()
+                try:
+                    data = json.loads(text)
+                except Exception:
+                    return resp.status, {"success": False, "code": f"HTTP_{resp.status}", "error": text[:300]}
+                return resp.status, data
+    except asyncio.TimeoutError:
+        return 408, {"success": False, "code": "TIMEOUT", "error": "L'API n'a pas répondu à temps."}
+    except Exception as e:
+        return 500, {"success": False, "code": "CLIENT_ERROR", "error": str(e)}
 
 # --- Outils ---
 def flatten_dict(d, parent_key="", sep="_"):
@@ -115,7 +126,7 @@ def flatten_dict(d, parent_key="", sep="_"):
                 items.update(flatten_dict(v, new_key, sep))
             elif isinstance(v, list):
                 if v and all(isinstance(x, (str, int, float)) for x in v):
-                    items[new_key] = v  # garder la liste pour alignement
+                    items[new_key] = v
                 elif v and isinstance(v[0], dict):
                     for i, sub in enumerate(v):
                         items.update(flatten_dict(sub, f"{new_key}_{i+1}", sep))
@@ -281,27 +292,26 @@ class UniversalPaginator(discord.ui.View):
             self.update_buttons()
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
-# --- Modal standard ---
-class RequestModal(discord.ui.Modal):
-    def __init__(self, module_key):
-        module = MODULES[module_key]
-        super().__init__(title=f"Requête : {module['label']}")
-        self.module_key = module_key
-        self.query = discord.ui.TextInput(label="Cible", placeholder=module["example"], required=True)
-        self.add_item(self.query)
-
-    async def on_submit(self, interaction: discord.Interaction):
-        member = interaction.user
-        if not has_unlimited_role(member) and not use_credit(member.id):
-            embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé ton crédit de recherche pour aujourd'hui.", color=BLACK)
-            await interaction.response.send_message(embed=embed, ephemeral=True)
-            return
+# --- Fonction commune pour exécuter et répondre ---
+async def execute_search(interaction: discord.Interaction, module_key: str, query_str: str):
+    try:
+        # 1. Répondre IMMÉDIATEMENT pour éviter l'expiration en 3 secondes
         await interaction.response.defer(ephemeral=True)
 
-        status, data = await api_request("/search", params={"type": self.module_key, "query": self.query.value, "limit": 100})
+        status, data = await api_request("/search", params={
+            "type": module_key,
+            "query": query_str,
+            "limit": 100
+        })
 
         if not data.get("success"):
-            embed = discord.Embed(title="❌ Erreur API", description=f"Code : {data.get('code')}\nMessage : {data.get('error')}", color=BLACK)
+            code = data.get("code", f"HTTP_{status}")
+            err = data.get("error", "Erreur inconnue")
+            embed = discord.Embed(
+                title="❌ Erreur API",
+                description=f"Code : `{code}`\nMessage : {err}",
+                color=BLACK
+            )
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
@@ -310,7 +320,11 @@ class RequestModal(discord.ui.Modal):
         credits = data.get("credits_left", "N/A")
 
         if not results or total == 0:
-            embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour {self.query.value}.", color=BLACK)
+            embed = discord.Embed(
+                title="❌ Aucun résultat",
+                description=f"Aucune fiche trouvée pour : `{query_str}`",
+                color=BLACK
+            )
             embed.set_footer(text=f"IntelSeek • Crédits API : {credits}")
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
@@ -326,10 +340,42 @@ class RequestModal(discord.ui.Modal):
             else:
                 flat_records.append({"dataset": ds, "data": d})
 
-        view = UniversalPaginator(flat_records, self.query.value, credits, total, self.module_key)
+        view = UniversalPaginator(flat_records, query_str, credits, total, module_key)
         await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
 
-# --- Modal Recherche Avancée (formulaire multi-critères) ---
+    except Exception as e:
+        # Toujours répondre en cas d'erreur inattendue
+        try:
+            embed = discord.Embed(
+                title="❌ Erreur interne",
+                description=f"Une erreur est survenue : `{type(e).__name__}: {str(e)[:300]}`",
+                color=BLACK
+            )
+            if interaction.response.is_done():
+                await interaction.followup.send(embed=embed, ephemeral=True)
+            else:
+                await interaction.response.send_message(embed=embed, ephemeral=True)
+        except Exception:
+            pass
+
+# --- Modal standard ---
+class RequestModal(discord.ui.Modal):
+    def __init__(self, module_key):
+        module = MODULES[module_key]
+        super().__init__(title=f"Requête : {module['label']}")
+        self.module_key = module_key
+        self.query = discord.ui.TextInput(label="Cible", placeholder=module["example"], required=True)
+        self.add_item(self.query)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        member = interaction.user
+        if not has_unlimited_role(member) and not use_credit(member.id):
+            embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé ton crédit de recherche pour aujourd'hui.", color=BLACK)
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
+        await execute_search(interaction, self.module_key, self.query.value.strip())
+
+# --- Modal Recherche Avancée ---
 class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
     def __init__(self):
         super().__init__()
@@ -351,41 +397,19 @@ class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
 
-        # Construction de la requête structurée lisible par l'API
         parts = []
-        if self.nom.value.strip(): parts.append(f"nom={self.nom.value.strip()}")
-        if self.prenom.value.strip(): parts.append(f"prenom={self.prenom.value.strip()}")
-        if self.cp.value.strip(): parts.append(f"cp={self.cp.value.strip()}")
-        if self.ville.value.strip(): parts.append(f"ville={self.ville.value.strip()}")
-        if self.age.value.strip(): parts.append(f"age={self.age.value.strip()}")
+        if self.nom.value.strip(): parts.append(self.nom.value.strip())
+        if self.prenom.value.strip(): parts.append(self.prenom.value.strip())
+        if self.cp.value.strip(): parts.append(self.cp.value.strip())
+        if self.ville.value.strip(): parts.append(self.ville.value.strip())
+        if self.age.value.strip(): parts.append(self.age.value.strip())
 
         if not parts:
             await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
             return
 
         query_str = " ".join(parts)
-        await interaction.response.defer(ephemeral=True)
-
-        status, data = await api_request("/search", params={"type": "advanced", "query": query_str, "limit": 100})
-
-        if not data.get("success"):
-            embed = discord.Embed(title="❌ Erreur API", description=f"Code : {data.get('code')}\nMessage : {data.get('error')}", color=BLACK)
-            await interaction.followup.send(embed=embed, ephemeral=True)
-            return
-
-        results = data.get("results", [])
-        total = data.get("total", 0)
-        credits = data.get("credits_left", "N/A")
-
-        if not results or total == 0:
-            embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour : {query_str}", color=BLACK)
-            embed.set_footer(text=f"IntelSeek • Crédits API : {credits}")
-            await interaction.followup.send(embed=embed, ephemeral=True)
-            return
-
-        flat_records = [{"dataset": item.get("dataset", "Inconnu"), "data": item.get("data", {})} for item in results]
-        view = UniversalPaginator(flat_records, query_str, credits, total, "advanced")
-        await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
+        await execute_search(interaction, "advanced", query_str)
 
 class RequestModalButton(discord.ui.View):
     def __init__(self, module_key):
