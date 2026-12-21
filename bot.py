@@ -112,15 +112,18 @@ async def api_request(endpoint, params=None):
             return resp.status, data
 
 # --- Outils ---
-def get_field(d, keys, default="N/A"):
+def get_valid_field(d, keys):
+    """Retourne la valeur seulement si elle existe, n'est pas vide et n'est pas N/A."""
     for k in keys:
-        if k in d and d[k]:
-            return str(d[k])
-    return default
+        if k in d and d[k] not in (None, "", "N/A", "None", "none", []):
+            val = str(d[k]).strip()
+            if val and val.upper() != "N/A":
+                return val
+    return None
 
 def calc_age(naissance_str):
-    if not naissance_str or naissance_str == "N/A":
-        return "N/A"
+    if not naissance_str:
+        return None
     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y/%m/%d"):
         try:
             d = datetime.datetime.strptime(naissance_str[:10], fmt).date()
@@ -129,9 +132,9 @@ def calc_age(naissance_str):
             return f"{age} ans"
         except Exception:
             continue
-    return "N/A"
+    return None
 
-# --- Panel IDENTITE (paginé + allocataires) ---
+# --- Panel IDENTITE (paginé) ---
 class IdentityPaginator(discord.ui.View):
     def __init__(self, results, query, credits, total, source_name):
         super().__init__(timeout=180)
@@ -159,48 +162,62 @@ class IdentityPaginator(discord.ui.View):
         d = item.get("data", {})
         ds = item.get("dataset", self.source_name)
 
-        nom = get_field(d, ["nom", "nom_famille", "lastname"])
-        prenom = get_field(d, ["prenom", "firstname"])
-        naissance = get_field(d, ["naissance", "date_naissance", "birth"])
+        nom = get_valid_field(d, ["nom", "nom_famille", "lastname"])
+        prenom = get_valid_field(d, ["prenom", "firstname"])
+        naissance = get_valid_field(d, ["naissance", "date_naissance", "birth"])
         age = calc_age(naissance)
-        genre = get_field(d, ["genre", "sexe", "gender"])
-        situation = get_field(d, ["situation", "statut"])
-        email = get_field(d, ["email", "mail"])
-        tel = get_field(d, ["telephone", "telephones", "tel", "phone"])
-        adresse = get_field(d, ["adresse", "address"])
-        cp = get_field(d, ["code_postal", "cp", "zip"])
-        ville = get_field(d, ["ville", "city"])
-        matricule = get_field(d, ["matricule", "matricule_db", "id"])
-        qualite = get_field(d, ["qualite", "civilité", "title"])
+        genre = get_valid_field(d, ["genre", "sexe", "gender"])
+        situation = get_valid_field(d, ["situation", "statut"])
+        email = get_valid_field(d, ["email", "mail"])
+        tel = get_valid_field(d, ["telephone", "telephones", "tel", "phone"])
+        adresse = get_valid_field(d, ["adresse", "address"])
+        cp = get_valid_field(d, ["code_postal", "cp", "zip"])
+        ville = get_valid_field(d, ["ville", "city"])
+        matricule = get_valid_field(d, ["matricule", "matricule_db", "id"])
+        qualite = get_valid_field(d, ["qualite", "civilité", "title"])
 
-        desc = (
-            "```ini\n"
-            f"[ panel • {(self.index+1)}/{len(self.results)} ]\n"
-            "```\n"
-            f"📛 **Nom & Prénom** : `{nom} {prenom}`\n"
-            f"👤 **Qualité** : `{qualite}`\n"
-            f"🎂 **Naissance** : `{naissance}`  ({age})\n"
-            f"⚧ **Genre** : `{genre}`\n"
-            f"📌 **Situation** : `{situation}`\n"
-            "\n"
-            f"📧 **Email** : `{email}`\n"
-            f"📞 **Téléphone** : `{tel}`\n"
-            "\n"
-            f"🏠 **Adresse** : `{adresse}`\n"
-            f"📮 **Code postal** : `{cp}`\n"
-            f"🏙️ **Ville** : `{ville}`\n"
-            "\n"
-            f"🆔 **Matricule DB** : `{matricule}`\n"
-            "```"
-            f"\n**Source :** `{ds}`\n"
-            "```ini\n[ panel ]\n```"
-        )
+        lines = []
+        lines.append("`")
+        lines.append(f"📄 Panel • {self.index+1}/{len(self.results)}")
+        lines.append("")
+        if nom or prenom:
+            lines.append(f"📛 Nom & Prénom : {(nom or '')} {(prenom or '')}".strip())
+        if qualite:
+            lines.append(f"👤 Qualité : {qualite}")
+        if naissance:
+            naiss_line = f"🎂 Naissance : {naissance}"
+            if age:
+                naiss_line += f" ({age})"
+            lines.append(naiss_line)
+        elif age:
+            lines.append(f"🎂 Âge : {age}")
+        if genre:
+            lines.append(f"⚧ Genre : {genre}")
+        if situation:
+            lines.append(f"📌 Situation : {situation}")
+        if email or tel:
+            lines.append("")
+        if email:
+            lines.append(f"📧 Email : {email}")
+        if tel:
+            lines.append(f"📞 Téléphone : {tel}")
+        if adresse or cp or ville:
+            lines.append("")
+        if adresse:
+            lines.append(f"🏠 Adresse : {adresse}")
+        if cp:
+            lines.append(f"📮 Code postal : {cp}")
+        if ville:
+            lines.append(f"🏙️ Ville : {ville}")
+        if matricule:
+            lines.append("")
+            lines.append(f"🆔 Matricule DB : {matricule}")
+        lines.append("")
+        lines.append(f"📁 Source : {ds}")
+        lines.append("`")
 
-        embed = discord.Embed(
-            title=f"🕵️ Identité — {self.query}",
-            description=desc,
-            color=BLACK
-        )
+        desc = "\n".join(lines)
+        embed = discord.Embed(title=f"🕵️ Identité — {self.query}", description=desc, color=BLACK)
         embed.set_footer(text=f"IntelSeek • Total : {self.total} • Crédits API : {self.credits}")
         return embed
 
@@ -217,19 +234,19 @@ class IdentityPaginator(discord.ui.View):
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
 
-# --- Panel SOCIAUX (tri + graphe + pagination) ---
+# --- Panel SOCIAUX ---
 def make_bar_graph(counts):
     max_c = max(counts.values()) if counts else 1
     lines = []
     for name, count in sorted(counts.items(), key=lambda x: -x[1]):
         bar_len = max(1, int(10 * count / max_c))
-        lines.append(f"`{name}`  `{'█'*bar_len}`  **{count}**")
+        lines.append(f"{name}  {'█'*bar_len}  {count}")
     return "\n".join(lines)
 
 class SocialPaginator(discord.ui.View):
     def __init__(self, grouped, query, credits, total, module_key):
         super().__init__(timeout=180)
-        self.grouped = list(grouped.items())  # [(dataset, [items])]
+        self.grouped = list(grouped.items())
         self.query = query
         self.credits = credits
         self.total = total
@@ -250,27 +267,32 @@ class SocialPaginator(discord.ui.View):
 
     def build_embed(self):
         ds, items = self.grouped[self.index]
+        first = items[0]
+
+        lines = []
+        lines.append("`")
+        lines.append(f"📄 Panel • {self.index+1}/{len(self.grouped)}")
+        lines.append(f"📁 Source : {ds}")
+        lines.append("")
+        for k, v in first.items():
+            if v in (None, "", "N/A", "None", "none", [], {}):
+                continue
+            key_label = k.replace("_", " ").capitalize()
+            lines.append(f"{key_label} :")
+            lines.append(str(v))
+            lines.append("")
+        lines.append("`")
+
+        desc = "\n".join(lines)
+
         embed = discord.Embed(
             title=f"🕵️ {MODULES[self.module_key]['label']} — {self.query}",
-            description=f"```ini\n[ panel • {self.index+1}/{len(self.grouped)} ]\n```\n📄 **Source :** `{ds}` — **{len(items)}** résultat(s)",
+            description=desc,
             color=BLACK
         )
-
-        # Graphe global des sources si plusieurs
         if len(self.grouped) > 1:
             counts = {d: len(it) for d, it in self.grouped}
             embed.add_field(name="📊 Répartition des sources", value=make_bar_graph(counts), inline=False)
-
-        # Détails du 1er résultat de ce dataset (aéré)
-        first = items[0]
-        lines = []
-        for k, v in first.items():
-            key_label = k.replace("_", " ").capitalize()
-            lines.append(f"**{key_label}:**\n`{v}`\n")
-        block = "\n".join(lines)
-        if len(block) > 900:
-            block = block[:897] + "..."
-        embed.add_field(name="📋 Détails", value=block, inline=False)
 
         embed.set_footer(text=f"IntelSeek • Total : {self.total} • Crédits API : {self.credits}")
         return embed
@@ -308,7 +330,7 @@ class RequestModal(discord.ui.Modal):
         status, data = await api_request("/search", params={"type": self.module_key, "query": self.query.value, "limit": 100})
 
         if not data.get("success"):
-            embed = discord.Embed(title="❌ Erreur API", description=f"Code : `{data.get('code')}`\nMessage : {data.get('error')}", color=BLACK)
+            embed = discord.Embed(title="❌ Erreur API", description=f"Code : {data.get('code')}\nMessage : {data.get('error')}", color=BLACK)
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
@@ -317,7 +339,7 @@ class RequestModal(discord.ui.Modal):
         credits = data.get("credits_left", "N/A")
 
         if not results or total == 0:
-            embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour `{self.query.value}`.", color=BLACK)
+            embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour {self.query.value}.", color=BLACK)
             embed.set_footer(text=f"IntelSeek • Crédits API : {credits}")
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
@@ -339,7 +361,7 @@ class RequestModal(discord.ui.Modal):
             await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
             return
 
-        # --- AUTRES (brut JSON par dataset) ---
+        # --- AUTRES ---
         grouped = {}
         for item in results:
             ds = item.get("dataset", "Inconnu")
@@ -356,7 +378,7 @@ class RequestModal(discord.ui.Modal):
         for idx, chunk in enumerate(chunks[:5]):
             embed = discord.Embed(
                 title=f"🕵️ Résultats — {self.query.value}" if idx == 0 else "🕵️ Suite",
-                description=f"```json\n{chunk}\n```",
+                description=chunk,
                 color=BLACK
             )
             embed.set_footer(text=f"IntelSeek • Total : {total} • Crédits API : {credits}")
@@ -378,7 +400,7 @@ class ModuleSelect(discord.ui.Select):
         key = self.values[0]
         m = MODULES[key]
         embed = discord.Embed(title=f"📂 {m['label']}", description=m["desc"], color=BLACK)
-        embed.add_field(name="Format attendu", value=f"`{m['example']}`", inline=False)
+        embed.add_field(name="Format attendu", value=m["example"], inline=False)
         await interaction.response.send_message(embed=embed, view=RequestModalButton(key), ephemeral=True)
 
 class ReviewModal(discord.ui.Modal, title="📝 Donner ton avis"):
@@ -411,9 +433,9 @@ class PanelView(discord.ui.View):
     async def credits_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         member = interaction.user
         if has_unlimited_role(member):
-            embed = discord.Embed(title="💳 Tes crédits", description="♾️ **Recherches illimitées**.", color=BLACK)
+            embed = discord.Embed(title="💳 Tes crédits", description="♾️ Recherches illimitées.", color=BLACK)
         else:
-            embed = discord.Embed(title="💳 Tes crédits", description=f"Il te reste **{get_user_credits(member.id)}** recherche(s) aujourd'hui.", color=BLACK)
+            embed = discord.Embed(title="💳 Tes crédits", description=f"Il te reste {get_user_credits(member.id)} recherche(s) aujourd'hui.", color=BLACK)
         await interaction.response.send_message(embed=embed, ephemeral=True)
     @discord.ui.button(label="⭐ Avis", style=discord.ButtonStyle.secondary, custom_id="panel_review", row=1)
     async def review_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -433,10 +455,10 @@ bot = IntelSeekBot()
 def build_panel_embed():
     embed = discord.Embed(
         title="🕵️‍♂️ INTELSEEK #2k27",
-        description="Bienvenue sur le panel **IntelSeek**.\n\n"
+        description="Bienvenue sur le panel IntelSeek.\n\n"
                     "🔎 Sélectionne un module ci-dessous.\n"
-                    "💳 **Crédits** : voir ton solde.\n"
-                    "⭐ **Avis** : donner ton avis.",
+                    "💳 Crédits : voir ton solde.\n"
+                    "⭐ Avis : donner ton avis.",
         color=BLACK
     )
     embed.set_footer(text="IntelSeek • Thème noir")
