@@ -98,12 +98,6 @@ MODULES = {
     "advanced": {"label": "Recherche Avancée", "desc": "Multi-critères.", "example": "Dupont"},
 }
 
-SOCIAL_MODULES = {
-    "discord", "discord2", "discord-history", "pseudo", "snapchat", "snapchat2",
-    "tiktok", "youtube", "twitch", "reddit", "github", "fivem",
-    "roblox", "minecraft", "minecraft2", "xbox", "medal"
-}
-
 async def api_request(endpoint, params=None):
     headers = {"Authorization": f"Bearer {API_KEY}"}
     async with aiohttp.ClientSession() as session:
@@ -113,11 +107,10 @@ async def api_request(endpoint, params=None):
 
 # --- Outils ---
 def get_valid_field(d, keys):
-    """Retourne la valeur seulement si elle existe, n'est pas vide et n'est pas N/A."""
     for k in keys:
-        if k in d and d[k] not in (None, "", "N/A", "None", "none", []):
+        if k in d and d[k] not in (None, "", "N/A", "None", "none", [], {}):
             val = str(d[k]).strip()
-            if val and val.upper() != "N/A":
+            if val and val.upper() not in ("N/A", "NONE", "NULL"):
                 return val
     return None
 
@@ -134,16 +127,47 @@ def calc_age(naissance_str):
             continue
     return None
 
-# --- Panel IDENTITE (paginé) ---
-class IdentityPaginator(discord.ui.View):
-    def __init__(self, results, query, credits, total, source_name):
-        super().__init__(timeout=180)
-        self.results = results
+def extract_clean_record(item):
+    data = item.get("data", item)
+    if isinstance(data, dict) and "data" in data and isinstance(data["data"], dict):
+        data = data["data"]
+    if not isinstance(data, dict):
+        return {"info": str(data)}
+    clean = {}
+    for k, v in data.items():
+        if v in (None, "", "N/A", "None", [], {}):
+            continue
+        if isinstance(v, (dict, list)):
+            s = json.dumps(v, ensure_ascii=False)
+            if len(s) > 120:
+                s = s[:117] + "..."
+            clean[k] = s
+        else:
+            clean[k] = str(v)
+    return clean
+
+EMOJI_MAP = {
+    "civilité": "👤", "civilite": "👤", "prenom": "📛", "nom": "📛",
+    "nom_prenom": "📛", "telephone": "📞", "email": "📧",
+    "adresse": "🏠", "ville": "🏙️", "code_postal": "📮", "pays": "🌍",
+    "date_naissance": "🎂", "naissance": "🎂", "age": "🎂",
+    "id": "🆔", "user_id": "🆔", "discord_id": "🆔",
+    "username": "🏷️", "pseudo": "🏷️", "display_name": "🏷️",
+    "created_at": "📅", "latest_post_date": "📅", "occupation": "💼",
+    "metro": "📍", "criteria": "🔎", "fallback": "♻️",
+}
+
+# --- Panel unique paginé (100% copiable, aéré, rapide) ---
+class UniversalPaginator(discord.ui.View):
+    def __init__(self, records, query, credits, total, module_key):
+        super().__init__(timeout=None)
+        self.records = records
         self.query = query
         self.credits = credits
         self.total = total
-        self.source_name = source_name
+        self.module_key = module_key
         self.index = 0
+        self._cache = {}
 
         self.prev_btn = discord.ui.Button(label="◀ Précédent", style=discord.ButtonStyle.secondary)
         self.next_btn = discord.ui.Button(label="Suivant ▶", style=discord.ButtonStyle.secondary)
@@ -155,146 +179,100 @@ class IdentityPaginator(discord.ui.View):
 
     def update_buttons(self):
         self.prev_btn.disabled = self.index <= 0
-        self.next_btn.disabled = self.index >= len(self.results) - 1
+        self.next_btn.disabled = self.index >= len(self.records) - 1
 
-    def build_embed(self):
-        item = self.results[self.index]
-        d = item.get("data", {})
-        ds = item.get("dataset", self.source_name)
+    def build_embed(self, idx=None):
+        if idx is None:
+            idx = self.index
+        if idx in self._cache:
+            return self._cache[idx]
 
-        nom = get_valid_field(d, ["nom", "nom_famille", "lastname"])
-        prenom = get_valid_field(d, ["prenom", "firstname"])
-        naissance = get_valid_field(d, ["naissance", "date_naissance", "birth"])
-        age = calc_age(naissance)
-        genre = get_valid_field(d, ["genre", "sexe", "gender"])
-        situation = get_valid_field(d, ["situation", "statut"])
-        email = get_valid_field(d, ["email", "mail"])
-        tel = get_valid_field(d, ["telephone", "telephones", "tel", "phone"])
-        adresse = get_valid_field(d, ["adresse", "address"])
-        cp = get_valid_field(d, ["code_postal", "cp", "zip"])
-        ville = get_valid_field(d, ["ville", "city"])
-        matricule = get_valid_field(d, ["matricule", "matricule_db", "id"])
-        qualite = get_valid_field(d, ["qualite", "civilité", "title"])
+        rec = self.records[idx]
+        ds = rec.get("dataset", "Inconnu")
+        data = rec.get("data", {})
+        clean = extract_clean_record({"data": data})
 
         lines = []
         lines.append("`")
-        lines.append(f"📄 Panel • {self.index+1}/{len(self.results)}")
-        lines.append("")
-        if nom or prenom:
-            lines.append(f"📛 Nom & Prénom : {(nom or '')} {(prenom or '')}".strip())
-        if qualite:
-            lines.append(f"👤 Qualité : {qualite}")
-        if naissance:
-            naiss_line = f"🎂 Naissance : {naissance}"
-            if age:
-                naiss_line += f" ({age})"
-            lines.append(naiss_line)
-        elif age:
-            lines.append(f"🎂 Âge : {age}")
-        if genre:
-            lines.append(f"⚧ Genre : {genre}")
-        if situation:
-            lines.append(f"📌 Situation : {situation}")
-        if email or tel:
-            lines.append("")
-        if email:
-            lines.append(f"📧 Email : {email}")
-        if tel:
-            lines.append(f"📞 Téléphone : {tel}")
-        if adresse or cp or ville:
-            lines.append("")
-        if adresse:
-            lines.append(f"🏠 Adresse : {adresse}")
-        if cp:
-            lines.append(f"📮 Code postal : {cp}")
-        if ville:
-            lines.append(f"🏙️ Ville : {ville}")
-        if matricule:
-            lines.append("")
-            lines.append(f"🆔 Matricule DB : {matricule}")
+        lines.append(f"📄 Panel • {idx+1}/{len(self.records)}")
         lines.append("")
         lines.append(f"📁 Source : {ds}")
+        lines.append("")
+
+        if self.module_key == "identite":
+            nom = get_valid_field(clean, ["nom", "nom_famille", "lastname"])
+            prenom = get_valid_field(clean, ["prenom", "firstname"])
+            naissance = get_valid_field(clean, ["naissance", "date_naissance", "birth"])
+            age = calc_age(naissance)
+            genre = get_valid_field(clean, ["genre", "sexe", "gender"])
+            situation = get_valid_field(clean, ["situation", "statut"])
+            email = get_valid_field(clean, ["email", "mail"])
+            tel = get_valid_field(clean, ["telephone", "telephones", "tel", "phone"])
+            adresse = get_valid_field(clean, ["adresse", "address"])
+            cp = get_valid_field(clean, ["code_postal", "cp", "zip"])
+            ville = get_valid_field(clean, ["ville", "city"])
+            matricule = get_valid_field(clean, ["matricule", "matricule_db", "id"])
+            qualite = get_valid_field(clean, ["qualite", "civilité", "title"])
+
+            if nom or prenom:
+                lines.append(f"📛 Nom & Prénom : {(nom or '')} {(prenom or '')}".strip())
+                lines.append("")
+            if qualite:
+                lines.append(f"👤 Qualité : {qualite}")
+                lines.append("")
+            if naissance:
+                l = f"🎂 Naissance : {naissance}"
+                if age:
+                    l += f" ({age})"
+                lines.append(l)
+                lines.append("")
+            elif age:
+                lines.append(f"🎂 Âge : {age}")
+                lines.append("")
+            if genre:
+                lines.append(f"⚧ Genre : {genre}")
+                lines.append("")
+            if situation:
+                lines.append(f"📌 Situation : {situation}")
+                lines.append("")
+            if email:
+                lines.append(f"📧 Email : {email}")
+                lines.append("")
+            if tel:
+                lines.append(f"📞 Téléphone : {tel}")
+                lines.append("")
+            if adresse:
+                lines.append(f"🏠 Adresse : {adresse}")
+                lines.append("")
+            if cp:
+                lines.append(f"📮 Code postal : {cp}")
+                lines.append("")
+            if ville:
+                lines.append(f"🏙️ Ville : {ville}")
+                lines.append("")
+            if matricule:
+                lines.append(f"🆔 Matricule DB : {matricule}")
+                lines.append("")
+        else:
+            for k, v in clean.items():
+                label = k.replace("_", " ").capitalize()
+                emoji = EMOJI_MAP.get(k.lower(), "▫️")
+                lines.append(f"{emoji} {label} : {v}")
+                lines.append("")
+
+        if lines and lines[-1] == "":
+            lines.pop()
+        lines.append("")
         lines.append("`")
 
         desc = "\n".join(lines)
-        embed = discord.Embed(title=f"🕵️ Identité — {self.query}", description=desc, color=BLACK)
-        embed.set_footer(text=f"IntelSeek • Total : {self.total} • Crédits API : {self.credits}")
-        return embed
-
-    async def prev(self, interaction: discord.Interaction):
-        if self.index > 0:
-            self.index -= 1
-            self.update_buttons()
-            await interaction.response.edit_message(embed=self.build_embed(), view=self)
-
-    async def next(self, interaction: discord.Interaction):
-        if self.index < len(self.results) - 1:
-            self.index += 1
-            self.update_buttons()
-            await interaction.response.edit_message(embed=self.build_embed(), view=self)
-
-
-# --- Panel SOCIAUX ---
-def make_bar_graph(counts):
-    max_c = max(counts.values()) if counts else 1
-    lines = []
-    for name, count in sorted(counts.items(), key=lambda x: -x[1]):
-        bar_len = max(1, int(10 * count / max_c))
-        lines.append(f"{name}  {'█'*bar_len}  {count}")
-    return "\n".join(lines)
-
-class SocialPaginator(discord.ui.View):
-    def __init__(self, grouped, query, credits, total, module_key):
-        super().__init__(timeout=180)
-        self.grouped = list(grouped.items())
-        self.query = query
-        self.credits = credits
-        self.total = total
-        self.module_key = module_key
-        self.index = 0
-
-        self.prev_btn = discord.ui.Button(label="◀", style=discord.ButtonStyle.secondary)
-        self.next_btn = discord.ui.Button(label="▶", style=discord.ButtonStyle.secondary)
-        self.prev_btn.callback = self.prev
-        self.next_btn.callback = self.next
-        self.add_item(self.prev_btn)
-        self.add_item(self.next_btn)
-        self.update_buttons()
-
-    def update_buttons(self):
-        self.prev_btn.disabled = self.index <= 0
-        self.next_btn.disabled = self.index >= len(self.grouped) - 1
-
-    def build_embed(self):
-        ds, items = self.grouped[self.index]
-        first = items[0]
-
-        lines = []
-        lines.append("`")
-        lines.append(f"📄 Panel • {self.index+1}/{len(self.grouped)}")
-        lines.append(f"📁 Source : {ds}")
-        lines.append("")
-        for k, v in first.items():
-            if v in (None, "", "N/A", "None", "none", [], {}):
-                continue
-            key_label = k.replace("_", " ").capitalize()
-            lines.append(f"{key_label} :")
-            lines.append(str(v))
-            lines.append("")
-        lines.append("`")
-
-        desc = "\n".join(lines)
-
         embed = discord.Embed(
             title=f"🕵️ {MODULES[self.module_key]['label']} — {self.query}",
             description=desc,
             color=BLACK
         )
-        if len(self.grouped) > 1:
-            counts = {d: len(it) for d, it in self.grouped}
-            embed.add_field(name="📊 Répartition des sources", value=make_bar_graph(counts), inline=False)
-
         embed.set_footer(text=f"IntelSeek • Total : {self.total} • Crédits API : {self.credits}")
+        self._cache[idx] = embed
         return embed
 
     async def prev(self, interaction: discord.Interaction):
@@ -304,11 +282,10 @@ class SocialPaginator(discord.ui.View):
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
     async def next(self, interaction: discord.Interaction):
-        if self.index < len(self.grouped) - 1:
+        if self.index < len(self.records) - 1:
             self.index += 1
             self.update_buttons()
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
-
 
 # --- Modal ---
 class RequestModal(discord.ui.Modal):
@@ -344,45 +321,19 @@ class RequestModal(discord.ui.Modal):
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
-        # --- IDENTITE ---
-        if self.module_key == "identite":
-            source = results[0].get("dataset", "BASE")
-            view = IdentityPaginator(results, self.query.value, credits, total, source)
-            await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
-            return
-
-        # --- SOCIAUX / DISCORD ---
-        if self.module_key in SOCIAL_MODULES:
-            grouped = {}
-            for item in results:
-                ds = item.get("dataset", "Inconnu")
-                grouped.setdefault(ds, []).append(item.get("data", {}))
-            view = SocialPaginator(grouped, self.query.value, credits, total, self.module_key)
-            await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
-            return
-
-        # --- AUTRES ---
-        grouped = {}
+        flat_records = []
         for item in results:
             ds = item.get("dataset", "Inconnu")
-            grouped.setdefault(ds, []).append(item.get("data", {}))
+            d = item.get("data", {})
+            if isinstance(d, dict) and "results" in d and isinstance(d["results"], list):
+                for sub in d["results"]:
+                    sub_ds = sub.get("source", sub.get("dataset", ds))
+                    flat_records.append({"dataset": sub_ds, "data": sub.get("data", sub)})
+            else:
+                flat_records.append({"dataset": ds, "data": d})
 
-        lines = []
-        for ds, items in grouped.items():
-            lines.append(f"=== {ds} ({len(items)}) ===")
-            for i, d in enumerate(items[:5]):
-                lines.append(f"[{i+1}] {json.dumps(d, ensure_ascii=False)}")
-        raw = "\n".join(lines)
-        chunks = [raw[i:i+1900] for i in range(0, len(raw), 1900)]
-
-        for idx, chunk in enumerate(chunks[:5]):
-            embed = discord.Embed(
-                title=f"🕵️ Résultats — {self.query.value}" if idx == 0 else "🕵️ Suite",
-                description=chunk,
-                color=BLACK
-            )
-            embed.set_footer(text=f"IntelSeek • Total : {total} • Crédits API : {credits}")
-            await interaction.followup.send(embed=embed, ephemeral=True)
+        view = UniversalPaginator(flat_records, self.query.value, credits, total, self.module_key)
+        await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
 
 class RequestModalButton(discord.ui.View):
     def __init__(self, module_key):
