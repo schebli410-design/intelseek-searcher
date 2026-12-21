@@ -95,7 +95,7 @@ MODULES = {
     "iban": {"label": "IBAN", "desc": "Banque et pays d'un IBAN.", "example": "FR76..."},
     "bic": {"label": "BIC / SWIFT", "desc": "Code banque SWIFT.", "example": "BNPAFRPPXXX"},
     "nir": {"label": "NIR", "desc": "Décodage numéro sécu.", "example": "1 85 05 78 006 084"},
-    "advanced": {"label": "Recherche Avancée", "desc": "Multi-critères.", "example": "Dupont"},
+    "advanced": {"label": "Recherche Avancée", "desc": "Formulaire multi-critères.", "example": "Formulaire"},
 }
 
 async def api_request(endpoint, params=None):
@@ -105,7 +105,7 @@ async def api_request(endpoint, params=None):
             data = await resp.json()
             return resp.status, data
 
-# --- Aplatir récursivement n'importe quelle structure ---
+# --- Outils ---
 def flatten_dict(d, parent_key="", sep="_"):
     items = {}
     if isinstance(d, dict):
@@ -115,29 +115,22 @@ def flatten_dict(d, parent_key="", sep="_"):
                 items.update(flatten_dict(v, new_key, sep))
             elif isinstance(v, list):
                 if v and all(isinstance(x, (str, int, float)) for x in v):
-                    items[new_key] = ", ".join(str(x) for x in v)
+                    items[new_key] = v  # garder la liste pour alignement
                 elif v and isinstance(v[0], dict):
-                    items.update(flatten_dict(v[0], new_key, sep))
+                    for i, sub in enumerate(v):
+                        items.update(flatten_dict(sub, f"{new_key}_{i+1}", sep))
                 else:
-                    items[new_key] = str(v)
+                    items[new_key] = v
             else:
                 items[new_key] = v
     return items
-
-def get_valid_field(d, keys):
-    for k in keys:
-        if k in d and d[k] not in (None, "", "N/A", "None", "none", [], {}):
-            val = str(d[k]).strip()
-            if val and val.upper() not in ("N/A", "NONE", "NULL"):
-                return val
-    return None
 
 def calc_age(naissance_str):
     if not naissance_str:
         return None
     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y/%m/%d"):
         try:
-            d = datetime.datetime.strptime(naissance_str[:10], fmt).date()
+            d = datetime.datetime.strptime(str(naissance_str)[:10], fmt).date()
             today = datetime.date.today()
             age = today.year - d.year - ((today.month, today.day) < (d.month, d.day))
             return f"{age} ans"
@@ -145,21 +138,19 @@ def calc_age(naissance_str):
             continue
     return None
 
-def extract_clean_record(item):
-    """Aplatit tout et nettoie les valeurs vides."""
-    data = item.get("data", item)
-    flat = flatten_dict(data)
-    clean = {}
-    for k, v in flat.items():
-        if v in (None, "", "N/A", "None", "none", [], {}):
-            continue
-        s = str(v).strip()
-        if not s or s.upper() in ("N/A", "NONE", "NULL"):
-            continue
-        if len(s) > 150:
-            s = s[:147] + "..."
-        clean[k.lower()] = s
-    return clean
+def is_empty(v):
+    if v is None:
+        return True
+    if isinstance(v, str) and v.strip().upper() in ("", "N/A", "NONE", "NULL"):
+        return True
+    if isinstance(v, (list, dict)) and not v:
+        return True
+    return False
+
+def format_value(v):
+    if isinstance(v, list):
+        return [str(x).strip() for x in v if not is_empty(x)]
+    return str(v).strip()
 
 EMOJI_MAP = {
     "civilité": "👤", "civilite": "👤", "prenom": "📛", "nom": "📛",
@@ -170,6 +161,7 @@ EMOJI_MAP = {
     "date_naissance": "🎂", "naissance": "🎂", "birth": "🎂", "age": "🎂",
     "id": "🆔", "user_id": "🆔", "discord_id": "🆔",
     "username": "🏷️", "pseudo": "🏷️", "display_name": "🏷️",
+    "prevname": "🏷️", "prevnames": "🏷️", "ancien_nom": "🏷️", "anciens_pseudos": "🏷️",
     "created_at": "📅", "latest_post_date": "📅", "occupation": "💼",
     "metro": "📍", "criteria": "🔎", "fallback": "♻️", "genre": "⚧", "sexe": "⚧",
     "situation": "📌", "statut": "📌", "qualite": "👤", "matricule": "🆔",
@@ -208,11 +200,7 @@ class UniversalPaginator(discord.ui.View):
         rec = self.records[idx]
         ds = rec.get("dataset", "Inconnu")
         data = rec.get("data", {})
-        clean = extract_clean_record({"data": data})
-
-        # Si clean est vide, on met un fallback pour ne pas avoir un panel vide
-        if not clean:
-            clean = {"info": "Aucune donnée exploitable dans cette fiche"}
+        flat = flatten_dict(data)
 
         lines = []
         lines.append("```")
@@ -222,39 +210,55 @@ class UniversalPaginator(discord.ui.View):
         lines.append("")
         lines.append(f"📁 Source : {ds}")
 
-        # Champs principaux (priorité) puis le reste
-        shown_keys = set()
         priority_order = [
             "nom", "prenom", "nom_prenom", "qualite", "civilite",
             "date_naissance", "naissance", "genre", "sexe", "situation",
             "email", "mail", "telephone", "telephones", "tel", "phone",
             "adresse", "address", "code_postal", "cp", "ville", "city",
-            "matricule", "id"
+            "matricule", "id",
+            "username", "pseudo", "display_name",
+            "prevnames", "prevname", "anciens_pseudos", "ancien_nom"
         ]
 
+        shown_keys = set()
         for key in priority_order:
-            if key in clean and key not in shown_keys:
-                v = clean[key]
+            if key in flat and not is_empty(flat[key]):
+                v = format_value(flat[key])
                 label = key.replace("_", " ").capitalize()
                 emoji = EMOJI_MAP.get(key, "▫️")
-                extra = ""
-                if key in ("naissance", "date_naissance"):
-                    age = calc_age(v)
-                    if age:
-                        extra = f" ({age})"
                 lines.append("")
-                lines.append(f"{emoji} {label} : {v}{extra}")
+                if isinstance(v, list):
+                    if len(v) == 1:
+                        lines.append(f"{emoji} {label} : {v[0]}")
+                    else:
+                        lines.append(f"{emoji} {label} :")
+                        for item in v:
+                            lines.append(f"  • {item}")
+                else:
+                    extra = ""
+                    if key in ("naissance", "date_naissance"):
+                        age = calc_age(v)
+                        if age:
+                            extra = f" ({age})"
+                    lines.append(f"{emoji} {label} : {v}{extra}")
                 shown_keys.add(key)
 
-        # Reste des champs trouvés
-        for k, v in clean.items():
-            if k in shown_keys:
+        for k, v in flat.items():
+            if k in shown_keys or is_empty(v):
                 continue
+            val = format_value(v)
             label = k.replace("_", " ").capitalize()
             emoji = EMOJI_MAP.get(k, "▫️")
             lines.append("")
-            lines.append(f"{emoji} {label} : {v}")
-            shown_keys.add(k)
+            if isinstance(val, list):
+                if len(val) == 1:
+                    lines.append(f"{emoji} {label} : {val[0]}")
+                else:
+                    lines.append(f"{emoji} {label} :")
+                    for item in val:
+                        lines.append(f"  • {item}")
+            else:
+                lines.append(f"{emoji} {label} : {val}")
 
         lines.append("")
         lines.append(f"IntelSeek • Total : {self.total} • Crédits API : {self.credits}")
@@ -277,7 +281,7 @@ class UniversalPaginator(discord.ui.View):
             self.update_buttons()
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
-# --- Modal ---
+# --- Modal standard ---
 class RequestModal(discord.ui.Modal):
     def __init__(self, module_key):
         module = MODULES[module_key]
@@ -311,7 +315,6 @@ class RequestModal(discord.ui.Modal):
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
-        # Aplatir les sous-résultats pour "all" et autres
         flat_records = []
         for item in results:
             ds = item.get("dataset", "Inconnu")
@@ -326,13 +329,74 @@ class RequestModal(discord.ui.Modal):
         view = UniversalPaginator(flat_records, self.query.value, credits, total, self.module_key)
         await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
 
+# --- Modal Recherche Avancée (formulaire multi-critères) ---
+class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
+    def __init__(self):
+        super().__init__()
+        self.nom = discord.ui.TextInput(label="Nom", placeholder="Dupont", required=False)
+        self.prenom = discord.ui.TextInput(label="Prénom", placeholder="Jean", required=False)
+        self.cp = discord.ui.TextInput(label="Code postal", placeholder="75012", required=False)
+        self.ville = discord.ui.TextInput(label="Ville", placeholder="PARIS", required=False)
+        self.age = discord.ui.TextInput(label="Âge", placeholder="35", required=False)
+        self.add_item(self.nom)
+        self.add_item(self.prenom)
+        self.add_item(self.cp)
+        self.add_item(self.ville)
+        self.add_item(self.age)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        member = interaction.user
+        if not has_unlimited_role(member) and not use_credit(member.id):
+            embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé ton crédit de recherche pour aujourd'hui.", color=BLACK)
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
+
+        # Construction de la requête structurée lisible par l'API
+        parts = []
+        if self.nom.value.strip(): parts.append(f"nom={self.nom.value.strip()}")
+        if self.prenom.value.strip(): parts.append(f"prenom={self.prenom.value.strip()}")
+        if self.cp.value.strip(): parts.append(f"cp={self.cp.value.strip()}")
+        if self.ville.value.strip(): parts.append(f"ville={self.ville.value.strip()}")
+        if self.age.value.strip(): parts.append(f"age={self.age.value.strip()}")
+
+        if not parts:
+            await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
+            return
+
+        query_str = " ".join(parts)
+        await interaction.response.defer(ephemeral=True)
+
+        status, data = await api_request("/search", params={"type": "advanced", "query": query_str, "limit": 100})
+
+        if not data.get("success"):
+            embed = discord.Embed(title="❌ Erreur API", description=f"Code : {data.get('code')}\nMessage : {data.get('error')}", color=BLACK)
+            await interaction.followup.send(embed=embed, ephemeral=True)
+            return
+
+        results = data.get("results", [])
+        total = data.get("total", 0)
+        credits = data.get("credits_left", "N/A")
+
+        if not results or total == 0:
+            embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour : {query_str}", color=BLACK)
+            embed.set_footer(text=f"IntelSeek • Crédits API : {credits}")
+            await interaction.followup.send(embed=embed, ephemeral=True)
+            return
+
+        flat_records = [{"dataset": item.get("dataset", "Inconnu"), "data": item.get("data", {})} for item in results]
+        view = UniversalPaginator(flat_records, query_str, credits, total, "advanced")
+        await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
+
 class RequestModalButton(discord.ui.View):
     def __init__(self, module_key):
         super().__init__(timeout=300)
         self.module_key = module_key
     @discord.ui.button(label="📝 Entrer la requête", style=discord.ButtonStyle.secondary)
     async def open_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(RequestModal(self.module_key))
+        if self.module_key == "advanced":
+            await interaction.response.send_modal(AdvancedModal())
+        else:
+            await interaction.response.send_modal(RequestModal(self.module_key))
 
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
