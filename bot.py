@@ -105,7 +105,25 @@ async def api_request(endpoint, params=None):
             data = await resp.json()
             return resp.status, data
 
-# --- Outils ---
+# --- Aplatir récursivement n'importe quelle structure ---
+def flatten_dict(d, parent_key="", sep="_"):
+    items = {}
+    if isinstance(d, dict):
+        for k, v in d.items():
+            new_key = f"{parent_key}{sep}{k}" if parent_key else k
+            if isinstance(v, dict):
+                items.update(flatten_dict(v, new_key, sep))
+            elif isinstance(v, list):
+                if v and all(isinstance(x, (str, int, float)) for x in v):
+                    items[new_key] = ", ".join(str(x) for x in v)
+                elif v and isinstance(v[0], dict):
+                    items.update(flatten_dict(v[0], new_key, sep))
+                else:
+                    items[new_key] = str(v)
+            else:
+                items[new_key] = v
+    return items
+
 def get_valid_field(d, keys):
     for k in keys:
         if k in d and d[k] not in (None, "", "N/A", "None", "none", [], {}):
@@ -128,29 +146,28 @@ def calc_age(naissance_str):
     return None
 
 def extract_clean_record(item):
+    """Aplatit tout et nettoie les valeurs vides."""
     data = item.get("data", item)
-    if isinstance(data, dict) and "data" in data and isinstance(data["data"], dict):
-        data = data["data"]
-    if not isinstance(data, dict):
-        return {"info": str(data)}
+    flat = flatten_dict(data)
     clean = {}
-    for k, v in data.items():
-        if v in (None, "", "N/A", "None", [], {}):
+    for k, v in flat.items():
+        if v in (None, "", "N/A", "None", "none", [], {}):
             continue
-        if isinstance(v, (dict, list)):
-            s = json.dumps(v, ensure_ascii=False)
-            if len(s) > 120:
-                s = s[:117] + "..."
-            clean[k] = s
-        else:
-            clean[k] = str(v)
+        s = str(v).strip()
+        if not s or s.upper() in ("N/A", "NONE", "NULL"):
+            continue
+        if len(s) > 150:
+            s = s[:147] + "..."
+        clean[k.lower()] = s
     return clean
 
 EMOJI_MAP = {
     "civilité": "👤", "civilite": "👤", "prenom": "📛", "nom": "📛",
-    "nom_prenom": "📛", "telephone": "📞", "email": "📧",
-    "adresse": "🏠", "ville": "🏙️", "code_postal": "📮", "pays": "🌍",
-    "date_naissance": "🎂", "naissance": "🎂", "age": "🎂",
+    "nom_prenom": "📛", "telephone": "📞", "telephones": "📞", "tel": "📞", "phone": "📞",
+    "email": "📧", "mail": "📧",
+    "adresse": "🏠", "address": "🏠", "ville": "🏙️", "city": "🏙️",
+    "code_postal": "📮", "cp": "📮", "zip": "📮", "pays": "🌍",
+    "date_naissance": "🎂", "naissance": "🎂", "birth": "🎂", "age": "🎂",
     "id": "🆔", "user_id": "🆔", "discord_id": "🆔",
     "username": "🏷️", "pseudo": "🏷️", "display_name": "🏷️",
     "created_at": "📅", "latest_post_date": "📅", "occupation": "💼",
@@ -158,7 +175,7 @@ EMOJI_MAP = {
     "situation": "📌", "statut": "📌", "qualite": "👤", "matricule": "🆔",
 }
 
-# --- Panel unique paginé (format exact demandé, copiable, fluide) ---
+# --- Paginator universel ---
 class UniversalPaginator(discord.ui.View):
     def __init__(self, records, query, credits, total, module_key):
         super().__init__(timeout=None)
@@ -193,80 +210,55 @@ class UniversalPaginator(discord.ui.View):
         data = rec.get("data", {})
         clean = extract_clean_record({"data": data})
 
-        # Construction exacte :
-        # 2 backticks au début, ligne vide entre chaque critère, 2 backticks à la fin
+        # Si clean est vide, on met un fallback pour ne pas avoir un panel vide
+        if not clean:
+            clean = {"info": "Aucune donnée exploitable dans cette fiche"}
+
         lines = []
-        lines.append("``")
+        lines.append("```")
         lines.append(f"🕵️ {MODULES[self.module_key]['label']} — {self.query}")
         lines.append("")
         lines.append(f"📄 Panel • {idx+1}/{len(self.records)}")
         lines.append("")
         lines.append(f"📁 Source : {ds}")
 
-        if self.module_key == "identite":
-            nom = get_valid_field(clean, ["nom", "nom_famille", "lastname"])
-            prenom = get_valid_field(clean, ["prenom", "firstname"])
-            naissance = get_valid_field(clean, ["naissance", "date_naissance", "birth"])
-            age = calc_age(naissance)
-            genre = get_valid_field(clean, ["genre", "sexe", "gender"])
-            situation = get_valid_field(clean, ["situation", "statut"])
-            email = get_valid_field(clean, ["email", "mail"])
-            tel = get_valid_field(clean, ["telephone", "telephones", "tel", "phone"])
-            adresse = get_valid_field(clean, ["adresse", "address"])
-            cp = get_valid_field(clean, ["code_postal", "cp", "zip"])
-            ville = get_valid_field(clean, ["ville", "city"])
-            matricule = get_valid_field(clean, ["matricule", "matricule_db", "id"])
-            qualite = get_valid_field(clean, ["qualite", "civilité", "title"])
+        # Champs principaux (priorité) puis le reste
+        shown_keys = set()
+        priority_order = [
+            "nom", "prenom", "nom_prenom", "qualite", "civilite",
+            "date_naissance", "naissance", "genre", "sexe", "situation",
+            "email", "mail", "telephone", "telephones", "tel", "phone",
+            "adresse", "address", "code_postal", "cp", "ville", "city",
+            "matricule", "id"
+        ]
 
-            if nom or prenom:
+        for key in priority_order:
+            if key in clean and key not in shown_keys:
+                v = clean[key]
+                label = key.replace("_", " ").capitalize()
+                emoji = EMOJI_MAP.get(key, "▫️")
+                extra = ""
+                if key in ("naissance", "date_naissance"):
+                    age = calc_age(v)
+                    if age:
+                        extra = f" ({age})"
                 lines.append("")
-                lines.append(f"📛 Nom & Prénom : {(nom or '')} {(prenom or '')}".strip())
-            if qualite:
-                lines.append("")
-                lines.append(f"👤 Qualité : {qualite}")
-            if naissance:
-                lines.append("")
-                l = f"🎂 Naissance : {naissance}"
-                if age:
-                    l += f" ({age})"
-                lines.append(l)
-            elif age:
-                lines.append("")
-                lines.append(f"🎂 Âge : {age}")
-            if genre:
-                lines.append("")
-                lines.append(f"⚧ Genre : {genre}")
-            if situation:
-                lines.append("")
-                lines.append(f"📌 Situation : {situation}")
-            if email:
-                lines.append("")
-                lines.append(f"📧 Email : {email}")
-            if tel:
-                lines.append("")
-                lines.append(f"📞 Téléphone : {tel}")
-            if adresse:
-                lines.append("")
-                lines.append(f"🏠 Adresse : {adresse}")
-            if cp:
-                lines.append("")
-                lines.append(f"📮 Code postal : {cp}")
-            if ville:
-                lines.append("")
-                lines.append(f"🏙️ Ville : {ville}")
-            if matricule:
-                lines.append("")
-                lines.append(f"🆔 Matricule DB : {matricule}")
-        else:
-            for k, v in clean.items():
-                label = k.replace("_", " ").capitalize()
-                emoji = EMOJI_MAP.get(k.lower(), "▫️")
-                lines.append("")
-                lines.append(f"{emoji} {label} : {v}")
+                lines.append(f"{emoji} {label} : {v}{extra}")
+                shown_keys.add(key)
+
+        # Reste des champs trouvés
+        for k, v in clean.items():
+            if k in shown_keys:
+                continue
+            label = k.replace("_", " ").capitalize()
+            emoji = EMOJI_MAP.get(k, "▫️")
+            lines.append("")
+            lines.append(f"{emoji} {label} : {v}")
+            shown_keys.add(k)
 
         lines.append("")
         lines.append(f"IntelSeek • Total : {self.total} • Crédits API : {self.credits}")
-        lines.append("``")
+        lines.append("```")
 
         desc = "\n".join(lines)
         embed = discord.Embed(description=desc, color=BLACK)
@@ -319,6 +311,7 @@ class RequestModal(discord.ui.Modal):
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
+        # Aplatir les sous-résultats pour "all" et autres
         flat_records = []
         for item in results:
             ds = item.get("dataset", "Inconnu")
