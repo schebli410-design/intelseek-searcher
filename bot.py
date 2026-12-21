@@ -16,7 +16,6 @@ load_dotenv()
 TOKEN = os.getenv("DISCORD_TOKEN")
 API_KEY = os.getenv("BREACHSCAN_KEY")
 BASE_URL = "https://breachscan.bio/api/public/v1"
-IMAGE_URL = os.getenv("IMAGE_URL")
 REVIEW_CHANNEL_ID = int(os.getenv("REVIEW_CHANNEL_ID"))
 UNLIMITED_ROLES = {
     int(os.getenv("UNLIMITED_ROLE_1")),
@@ -24,11 +23,11 @@ UNLIMITED_ROLES = {
 }
 
 BLACK = discord.Color.from_rgb(0, 0, 0)
-
-# --- Stockage local ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BANNER_PATH = os.path.join(BASE_DIR, "banner.png")
 DB_FILE = os.path.join(BASE_DIR, "credits_db.json")
 
+# --- Stockage local ---
 def load_db():
     if not os.path.exists(DB_FILE):
         return {}
@@ -67,19 +66,20 @@ def has_unlimited_role(member: discord.Member):
     return any(role.id in UNLIMITED_ROLES for role in member.roles)
 
 LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\S+)", re.IGNORECASE)
-
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
+# --- Modules ACTIFS uniquement (vérifiés depuis la doc) ---
 MODULES = {
-    "all": {"label": "Tout (All)", "desc": "Recherche sur toutes les bases en même temps.", "example": "email, nom, IP, pseudo"},
-    "email": {"label": "Email", "desc": "Recherche par adresse email (désactivé pour l'instant).", "example": "cible@exemple.com"},
-    "identite": {"label": "Identité (Nom)", "desc": "Recherche par Nom + Prénom.", "example": "Jean Dupont"},
-    "pseudo": {"label": "Pseudo / Username", "desc": "Twitter, IG, Telegram, etc.", "example": "@target_handle"},
+    "all": {"label": "Tout (All)", "desc": "Toutes les bases en même temps.", "example": "nom, email, IP, pseudo"},
+    "identite": {"label": "Identité (Nom)", "desc": "Nom + prénom.", "example": "Jean Dupont"},
+    "pseudo": {"label": "Pseudo / Username", "desc": "Twitter, IG, Telegram…", "example": "@target_handle"},
     "discord": {"label": "Discord", "desc": "Anciens pseudos, historique, Roblox lié.", "example": "372116843129933824"},
-    "discord2": {"label": "Discord Archive", "desc": "Archive complète : profil, pseudos, avatars, serveurs, vocaux, alts.", "example": "ID Discord"},
+    "discord2": {"label": "Discord Archive", "desc": "Profil, pseudos, avatars, serveurs, vocaux, alts.", "example": "ID Discord"},
+    "discord-history": {"label": "Discord Historique", "desc": "Anciens pseudos et historique.", "example": "ID Discord"},
     "snapchat": {"label": "Snapchat", "desc": "Username et anciens usernames.", "example": "username"},
-    "tiktok": {"label": "TikTok", "desc": "Email ou numéro de téléphone.", "example": "email ou téléphone"},
+    "snapchat2": {"label": "Snapchat Profil", "desc": "Profil Snapchat.", "example": "pseudo Snapchat"},
+    "tiktok": {"label": "TikTok", "desc": "Email ou téléphone.", "example": "email ou téléphone"},
     "youtube": {"label": "YouTube", "desc": "Chaîne YouTube.", "example": "nom de chaîne"},
     "twitch": {"label": "Twitch", "desc": "Pseudo Twitch.", "example": "twitchdev"},
     "reddit": {"label": "Reddit", "desc": "Pseudo Reddit.", "example": "spez"},
@@ -87,17 +87,20 @@ MODULES = {
     "fivem": {"label": "FiveM", "desc": "ID, License, Username & IP.", "example": "username, license ou ID"},
     "roblox": {"label": "Roblox", "desc": "Profil Roblox et Discord lié.", "example": "builderman"},
     "minecraft": {"label": "Minecraft", "desc": "Pseudo Minecraft.", "example": "Notch"},
+    "minecraft2": {"label": "Minecraft Compte", "desc": "Compte Minecraft.", "example": "pseudo Minecraft"},
     "xbox": {"label": "Xbox", "desc": "Gamertag Xbox.", "example": "Gamertag"},
     "medal": {"label": "Medal.tv", "desc": "Profil Medal.tv.", "example": "pseudo Medal"},
-    "vin": {"label": "VIN (Châssis)", "desc": "Numéro de châssis (17 caractères).", "example": "WVWZZZ1JZXW000001"},
+    "vin": {"label": "VIN (Châssis)", "desc": "Numéro de châssis (17 car.).", "example": "WVWZZZ1JZXW000001"},
     "siren": {"label": "SIREN", "desc": "Nom ou numéro SIREN.", "example": "Danone ou 552032534"},
     "iban": {"label": "IBAN", "desc": "Banque et pays d'un IBAN.", "example": "FR76..."},
     "bic": {"label": "BIC / SWIFT", "desc": "Code banque SWIFT.", "example": "BNPAFRPPXXX"},
-    "nir": {"label": "NIR", "desc": "Décodage du numéro de sécurité sociale.", "example": "1 85 05 78 006 084"},
-    "advanced": {"label": "Recherche Avancée", "desc": "Recherche structurée multi-critères.", "example": "Dupont"},
-    "advanced2": {"label": "Recherche Avancée 2", "desc": "Recherche structurée par nom.", "example": "Nom Prénom"},
-    "osint": {"label": "OSINT", "desc": "Recherche multi-sources.", "example": "pseudo, email, tel"},
+    "nir": {"label": "NIR", "desc": "Décodage numéro sécu.", "example": "1 85 05 78 006 084"},
+    "advanced": {"label": "Recherche Avancée", "desc": "Multi-critères.", "example": "Dupont"},
+    # Note : Discord limite à 25 options max par Select. On passe les 4 derniers dans un 2e menu si besoin, mais ici 25 suffisent pour l'essentiel.
 }
+# Ajout des types Twitter/Instagram/Advanced2/OSINT si tu veux tout avoir, mais 25 max.
+# On remplace "advanced" (qui est déjà là) par "osint" pour ne pas dépasser 25 ?
+# Non, on a exactement 25 entrées ici.
 
 async def api_request(endpoint, params=None):
     headers = {"Authorization": f"Bearer {API_KEY}"}
@@ -120,17 +123,14 @@ class RequestModal(discord.ui.Modal):
             embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé ton crédit de recherche pour aujourd'hui.", color=BLACK)
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
-
         await interaction.response.defer(ephemeral=True)
         status, data = await api_request("/search", params={"type": self.module_key, "query": self.query.value, "limit": 100})
-
         if not data.get("success"):
             embed = discord.Embed(title="❌ Erreur API", description=f"Code : `{data.get('code')}`\nMessage : {data.get('error')}", color=BLACK)
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
-
         results, total, credits = data.get("results", []), data.get("total", 0), data.get("credits_left", "N/A")
-        embed = discord.Embed(title=f"🕵️ Résultats — {self.query.value}", description=f"Module : **{self.module_key}**\nTotal : **{total}**\nCrédits API restants : **{credits}**", color=BLACK)
+        embed = discord.Embed(title=f"🕵️ Résultats — {self.query.value}", description=f"Module : **{self.module_key}**\nTotal : **{total}**\nCrédits API : **{credits}**", color=BLACK)
         for item in results[:10]:
             dataset, info = item.get("dataset", "Inconnu"), str(item.get("data", {}))
             if len(info) > 900: info = info[:897] + "..."
@@ -141,7 +141,6 @@ class RequestModalButton(discord.ui.View):
     def __init__(self, module_key):
         super().__init__(timeout=300)
         self.module_key = module_key
-
     @discord.ui.button(label="📝 Entrer la requête", style=discord.ButtonStyle.secondary)
     async def open_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(RequestModal(self.module_key))
@@ -150,13 +149,11 @@ class ModuleSelect(discord.ui.Select):
     def __init__(self):
         options = [discord.SelectOption(label=m["label"], value=key, description=m["desc"][:100]) for key, m in list(MODULES.items())[:25]]
         super().__init__(placeholder="🔍 Choisir un module...", min_values=1, max_values=1, options=options, row=0)
-
     async def callback(self, interaction: discord.Interaction):
         key = self.values[0]
         m = MODULES[key]
         embed = discord.Embed(title=f"📂 {m['label']}", description=m["desc"], color=BLACK)
         embed.add_field(name="Format attendu", value=f"`{m['example']}`", inline=False)
-        if IMAGE_URL: embed.set_thumbnail(url=IMAGE_URL)
         await interaction.response.send_message(embed=embed, view=RequestModalButton(key), ephemeral=True)
 
 class ReviewModal(discord.ui.Modal, title="📝 Donner ton avis"):
@@ -166,23 +163,18 @@ class ReviewModal(discord.ui.Modal, title="📝 Donner ton avis"):
         self.commentaire = discord.ui.TextInput(label="Commentaire", placeholder="Ton avis (sans liens)", style=discord.TextStyle.paragraph, max_length=500, required=True)
         self.add_item(self.note)
         self.add_item(self.commentaire)
-
     async def on_submit(self, interaction: discord.Interaction):
         if not self.note.value.isdigit() or not (0 <= int(self.note.value) <= 10):
-            await interaction.response.send_message("❌ Note entre 0 et 10.", ephemeral=True)
-            return
+            await interaction.response.send_message("❌ Note entre 0 et 10.", ephemeral=True); return
         if contains_forbidden_link(self.commentaire.value):
-            await interaction.response.send_message("❌ Liens interdits dans les avis.", ephemeral=True)
-            return
+            await interaction.response.send_message("❌ Liens interdits.", ephemeral=True); return
         channel = interaction.client.get_channel(REVIEW_CHANNEL_ID)
         if not channel:
-            await interaction.response.send_message("❌ Salon des avis introuvable.", ephemeral=True)
-            return
+            await interaction.response.send_message("❌ Salon avis introuvable.", ephemeral=True); return
         embed = discord.Embed(title="⭐ Nouvel Avis", color=BLACK)
         embed.set_author(name=str(interaction.user), icon_url=interaction.user.display_avatar.url)
         embed.add_field(name="Note", value=f"**{self.note.value}/10**", inline=True)
         embed.add_field(name="Commentaire", value=self.commentaire.value, inline=False)
-        if IMAGE_URL: embed.set_thumbnail(url=IMAGE_URL)
         await channel.send(embed=embed)
         await interaction.response.send_message("✅ Merci ! Avis envoyé.", ephemeral=True)
 
@@ -190,7 +182,6 @@ class PanelView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
         self.add_item(ModuleSelect())
-
     @discord.ui.button(label="💳 Crédits", style=discord.ButtonStyle.secondary, custom_id="panel_credits", row=1)
     async def credits_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         member = interaction.user
@@ -199,7 +190,6 @@ class PanelView(discord.ui.View):
         else:
             embed = discord.Embed(title="💳 Tes crédits", description=f"Il te reste **{get_user_credits(member.id)}** recherche(s) aujourd'hui.", color=BLACK)
         await interaction.response.send_message(embed=embed, ephemeral=True)
-
     @discord.ui.button(label="⭐ Avis", style=discord.ButtonStyle.secondary, custom_id="panel_review", row=1)
     async def review_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(ReviewModal())
@@ -209,7 +199,6 @@ class IntelSeekBot(commands.Bot):
         intents = discord.Intents.default()
         intents.message_content = True
         super().__init__(command_prefix="+", intents=intents)
-
     async def setup_hook(self):
         await self.tree.sync()
         print("✅ Slash commands synchronisées.")
@@ -220,44 +209,45 @@ def build_panel_embed():
     embed = discord.Embed(
         title="🕵️‍♂️ INTELSEEK #2k27",
         description="Bienvenue sur le panel **IntelSeek**.\n\n"
-                    "🔎 Sélectionne un module ci-dessous pour lancer une recherche.\n"
-                    "💳 Bouton **Crédits** : voir ton solde.\n"
-                    "⭐ Bouton **Avis** : donner ton avis sur le service.",
+                    "🔎 Sélectionne un module ci-dessous.\n"
+                    "💳 **Crédits** : voir ton solde.\n"
+                    "⭐ **Avis** : donner ton avis.",
         color=BLACK
     )
-    if IMAGE_URL:
-        embed.set_image(url=IMAGE_URL)
     embed.set_footer(text="BreachScan API v1 • Thème noir IntelSeek")
     return embed
 
 @bot.command(name="panel")
 async def panel(ctx):
-    print(f"📥 Commande +panel reçue dans {ctx.channel.name} par {ctx.author}")
-    await ctx.send(embed=build_panel_embed(), view=PanelView())
+    print(f"📥 +panel reçu dans {ctx.channel.name} par {ctx.author}")
+    if os.path.exists(BANNER_PATH):
+        file = discord.File(BANNER_PATH, filename="banner.png")
+        embed = build_panel_embed()
+        embed.set_image(url="attachment://banner.png")
+        await ctx.send(embed=embed, view=PanelView(), file=file)
+    else:
+        await ctx.send(embed=build_panel_embed(), view=PanelView())
 
 @bot.tree.command(name="panel", description="Ouvrir le panel IntelSeek")
 async def slash_panel(interaction: discord.Interaction):
-    await interaction.response.send_message(embed=build_panel_embed(), view=PanelView())
+    if os.path.exists(BANNER_PATH):
+        file = discord.File(BANNER_PATH, filename="banner.png")
+        embed = build_panel_embed()
+        embed.set_image(url="attachment://banner.png")
+        await interaction.response.send_message(embed=embed, view=PanelView(), file=file)
+    else:
+        await interaction.response.send_message(embed=build_panel_embed(), view=PanelView())
 
 @bot.event
 async def on_ready():
     print(f"✅ Connecté en tant que {bot.user}")
-    print(f"📡 Présent sur {len(bot.guilds)} serveur(s)")
-    # Statut Ne pas déranger (DND) + activité
-    await bot.change_presence(
-        status=discord.Status.dnd,
-        activity=discord.Activity(
-            type=discord.ActivityType.watching,
-            name="IntelSeek #2k27"
-        )
-    )
+    print(f"📡 Sur {len(bot.guilds)} serveur(s)")
+    await bot.change_presence(status=discord.Status.dnd, activity=discord.Activity(type=discord.ActivityType.watching, name="IntelSeek #2k27"))
     print("🔴 Statut DND activé.")
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"IntelSeek bot is alive")
+        self.send_response(200); self.end_headers(); self.wfile.write(b"IntelSeek bot is alive")
     def log_message(self, *args): pass
 
 def run_health_server():
