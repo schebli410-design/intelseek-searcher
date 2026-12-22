@@ -46,26 +46,15 @@ def save_json(path, data):
     with open(path, "w") as f:
         json.dump(data, f, indent=4)
 
-def load_db():
-    return load_json(DB_FILE)
-
-def save_db(data):
-    save_json(DB_FILE, data)
-
-def load_ip_map():
-    return load_json(IP_FILE)
-
-def save_ip_map(data):
-    save_json(IP_FILE, data)
+def load_db(): return load_json(DB_FILE)
+def save_db(data): save_json(DB_FILE, data)
+def load_ip_map(): return load_json(IP_FILE)
+def save_ip_map(data): save_json(IP_FILE, data)
 
 def is_unlimited(user_id):
     return user_id in UNLIMITED_IDS
 
 def get_cluster_id(user_id, ip=None):
-    """
-    Retourne un identifiant de groupe (IP si connue, sinon user_id).
-    Permet de partager le quota entre alts utilisant la même IP.
-    """
     if not ip or ip in ("", "unknown", "None"):
         return str(user_id)
     ip_map = load_ip_map()
@@ -86,7 +75,7 @@ def register_ip(user_id, ip):
 
 def get_credits(identifier, user_id):
     if is_unlimited(user_id):
-        return 999999  # illimité symbolique
+        return 999999
     db = load_db()
     today = datetime.date.today().isoformat()
     key = str(identifier)
@@ -130,8 +119,6 @@ MODULES = {
     "identite": {"label": "Identité (Nom)", "desc": "Nom + prénom.", "example": "Jean Dupont"},
     "pseudo": {"label": "Pseudo / Username", "desc": "Twitter, IG, Telegram…", "example": "@target_handle"},
     "discord": {"label": "Discord", "desc": "Anciens pseudos, historique, Roblox lié.", "example": "372116843129933824"},
-    "discord2": {"label": "Discord Archive", "desc": "Profil, pseudos, avatars, serveurs, vocaux, alts.", "example": "ID Discord"},
-    "discord-history": {"label": "Discord Historique", "desc": "Anciens pseudos et historique.", "example": "ID Discord"},
     "snapchat": {"label": "Snapchat", "desc": "Username et anciens usernames.", "example": "username"},
     "snapchat2": {"label": "Snapchat Profil", "desc": "Profil Snapchat.", "example": "pseudo Snapchat"},
     "tiktok": {"label": "TikTok", "desc": "Email ou téléphone.", "example": "email ou téléphone"},
@@ -170,17 +157,9 @@ async def api_request(endpoint, params=None):
                     }
                 return resp.status, data
     except asyncio.TimeoutError:
-        return 408, {
-            "success": False,
-            "code": "TIMEOUT",
-            "error": "L'API n'a pas répondu à temps. Réessaie plus tard."
-        }
+        return 408, {"success": False, "code": "TIMEOUT", "error": "L'API n'a pas répondu à temps. Réessaie plus tard."}
     except Exception:
-        return 500, {
-            "success": False,
-            "code": "CLIENT_ERROR",
-            "error": "Erreur réseau. Réessaie plus tard."
-        }
+        return 500, {"success": False, "code": "CLIENT_ERROR", "error": "Erreur réseau. Réessaie plus tard."}
 
 # --- Outils ---
 def flatten_dict(d, parent_key="", sep="_"):
@@ -203,8 +182,7 @@ def flatten_dict(d, parent_key="", sep="_"):
     return items
 
 def calc_age(naissance_str):
-    if not naissance_str:
-        return None
+    if not naissance_str: return None
     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y/%m/%d"):
         try:
             d = datetime.datetime.strptime(str(naissance_str)[:10], fmt).date()
@@ -216,12 +194,9 @@ def calc_age(naissance_str):
     return None
 
 def is_empty(v):
-    if v is None:
-        return True
-    if isinstance(v, str) and v.strip().upper() in ("", "N/A", "NONE", "NULL"):
-        return True
-    if isinstance(v, (list, dict)) and not v:
-        return True
+    if v is None: return True
+    if isinstance(v, str) and v.strip().upper() in ("", "N/A", "NONE", "NULL"): return True
+    if isinstance(v, (list, dict)) and not v: return True
     return False
 
 def format_value(v):
@@ -229,11 +204,12 @@ def format_value(v):
         return [str(x).strip() for x in v if not is_empty(x)]
     return str(v).strip()
 
+# --- Emojis enrichis ---
 EMOJI_MAP = {
-    "civilité": "👤", "civilite": "👤", "prenom": "📛", "nom": "📛",
-    "nom_prenom": "📛", "telephone": "📞", "telephones": "📞", "tel": "📞", "phone": "📞",
-    "email": "📧", "mail": "📧",
-    "adresse": "🏠", "address": "🏠", "ville": "🏙️", "city": "🏙️",
+    "civilité": "🪪", "civilite": "🪪", "prenom": "👤", "nom": "🧑",
+    "nom_prenom": "🧑", "telephone": "☎️", "telephones": "☎️", "tel": "☎️", "phone": "☎️",
+    "email": "📩", "mail": "📩",
+    "adresse": "🏠", "address": "🏠", "ville": "🌆", "city": "🌆",
     "code_postal": "📮", "cp": "📮", "zip": "📮", "pays": "🌍",
     "date_naissance": "🎂", "naissance": "🎂", "birth": "🎂", "age": "🎂",
     "id": "🆔", "user_id": "🆔", "discord_id": "🆔",
@@ -243,7 +219,15 @@ EMOJI_MAP = {
     "created_at": "📅", "latest_post_date": "📅", "occupation": "💼",
     "metro": "📍", "criteria": "🔎", "fallback": "♻️", "genre": "⚧", "sexe": "⚧",
     "situation": "📌", "statut": "📌", "qualite": "👤", "matricule": "🆔",
+    "identifiant": "🆔", "categorie": "📁", "date_inscription": "📅",
+    "date_actualisation": "📅", "nom_structure": "🏢", "structure": "🏢",
+    "date_creation": "📅", "id_original": "🆔", "allocataire": "👨‍👩‍👧",
 }
+
+def record_has_data(rec):
+    data = rec.get("data", {})
+    flat = flatten_dict(data)
+    return any(not is_empty(v) for v in flat.values())
 
 # --- Paginator universel ---
 class UniversalPaginator(discord.ui.View):
@@ -271,10 +255,8 @@ class UniversalPaginator(discord.ui.View):
         self.next_btn.disabled = self.index >= len(self.records) - 1
 
     def build_embed(self, idx=None):
-        if idx is None:
-            idx = self.index
-        if idx in self._cache:
-            return self._cache[idx]
+        if idx is None: idx = self.index
+        if idx in self._cache: return self._cache[idx]
 
         rec = self.records[idx]
         ds = rec.get("dataset", "Inconnu")
@@ -290,51 +272,52 @@ class UniversalPaginator(discord.ui.View):
         lines.append(f"📁 Source : {ds}")
 
         if self.module_key == "identite" and self.mode == "basic":
-            # Format BASIC : uniquement nom, prénom, téléphone
             nom = flat.get("nom") or flat.get("nom_famille") or flat.get("lastname")
             prenom = flat.get("prenom") or flat.get("firstname")
             tel = flat.get("telephone") or flat.get("telephones") or flat.get("tel") or flat.get("phone")
             if not is_empty(nom):
                 lines.append("")
-                lines.append(f"📛 Nom : {nom}")
+                lines.append(f"🧑 Nom : {nom}")
             if not is_empty(prenom):
                 lines.append("")
-                lines.append(f"📛 Prenom : {prenom}")
+                lines.append(f"👤 Prenom : {prenom}")
             if not is_empty(tel):
                 lines.append("")
-                lines.append(f"📞 Telephone : {tel}")
+                lines.append(f"☎️ Telephone : {tel}")
+
         elif self.module_key == "identite" and self.mode == "pro":
-            # Format PRO : fiche complète type France Travail
+            nom = flat.get("nom") or flat.get("nom_famille") or flat.get("lastname")
+            prenom = flat.get("prenom") or flat.get("firstname")
+            if not is_empty(nom):
+                lines.append("")
+                lines.append(f"🧑 Nom : {nom}")
+            if not is_empty(prenom):
+                lines.append("")
+                lines.append(f"👤 Prenom : {prenom}")
+
             def add_field(key, label, emoji="▫️"):
                 v = flat.get(key)
                 if not is_empty(v):
                     lines.append("")
                     lines.append(f"{emoji} {label} : {v}")
 
-            nom = flat.get("nom") or flat.get("nom_famille") or flat.get("lastname")
-            prenom = flat.get("prenom") or flat.get("firstname")
-            if not is_empty(nom):
-                lines.append("")
-                lines.append(f"📛 Nom : {nom}")
-            if not is_empty(prenom):
-                lines.append("")
-                lines.append(f"📛 Prenom : {prenom}")
             add_field("date_naissance", "Date de naissance", "🎂")
             add_field("genre", "Genre", "⚧")
             add_field("situation", "Situation", "📌")
-            add_field("email", "Email", "📧")
-            add_field("telephone", "Telephone", "📞")
+            add_field("email", "Email", "📩")
+            add_field("telephone", "Telephone", "☎️")
             add_field("adresse", "Adresse", "🏠")
             add_field("code_postal", "Code postal", "📮")
-            add_field("ville", "Ville", "🏙️")
-            add_field("qualite", "Qualité", "👤")
+            add_field("ville", "Ville", "🌆")
+            add_field("qualite", "Qualité", "🪪")
             add_field("matricule", "Matricule", "🆔")
-            add_field("identifiant", "Identifiant France Travail", "🆔")
+            add_field("identifiant", "Identifiant", "🆔")
             add_field("categorie", "Catégorie", "📁")
             add_field("date_inscription", "Date d'inscription", "📅")
             add_field("date_actualisation", "Dernière actualisation", "📅")
+            add_field("nom_structure", "Structure", "🏢")
+
         else:
-            # Format normal pour tous les autres modules
             priority_order = [
                 "nom", "prenom", "nom_prenom", "qualite", "civilite",
                 "date_naissance", "naissance", "genre", "sexe", "situation",
@@ -343,7 +326,6 @@ class UniversalPaginator(discord.ui.View):
                 "matricule", "id",
                 "username", "pseudo", "display_name",
             ]
-
             shown_keys = set()
             for key in priority_order:
                 if key in flat and not is_empty(flat[key]):
@@ -362,13 +344,11 @@ class UniversalPaginator(discord.ui.View):
                         extra = ""
                         if key in ("naissance", "date_naissance"):
                             age = calc_age(v)
-                            if age:
-                                extra = f" ({age})"
+                            if age: extra = f" ({age})"
                         lines.append(f"{emoji} {label} : {v}{extra}")
                     shown_keys.add(key)
 
-            # Prevnames alignés uniquement pour discord / discord2 / discord-history
-            if self.module_key in ("discord", "discord2", "discord-history"):
+            if self.module_key == "discord":
                 prevnames_keys = [k for k in flat.keys() if "prevname" in k.lower() or "ancien" in k.lower() or "previous" in k.lower() or "alias" in k.lower()]
                 all_prevnames = []
                 for pk in prevnames_keys:
@@ -385,8 +365,7 @@ class UniversalPaginator(discord.ui.View):
                     shown_keys.update(prevnames_keys)
 
             for k, v in flat.items():
-                if k in shown_keys or is_empty(v):
-                    continue
+                if k in shown_keys or is_empty(v): continue
                 val = format_value(v)
                 label = k.replace("_", " ").capitalize()
                 emoji = EMOJI_MAP.get(k, "▫️")
@@ -422,7 +401,7 @@ class UniversalPaginator(discord.ui.View):
             self.update_buttons()
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
-# --- Vue choix Basic / Pro pour identité ---
+# --- Vue choix Basic / Pro ---
 class IdentityModeView(discord.ui.View):
     def __init__(self, query_str, user_id, cluster_id):
         super().__init__(timeout=120)
@@ -441,19 +420,13 @@ class IdentityModeView(discord.ui.View):
         await run_identity_search(interaction, self.query_str, self.user_id, self.cluster_id, "pro")
 
 async def run_identity_search(interaction: discord.Interaction, query_str: str, user_id: int, cluster_id: str, mode: str):
-    status, data = await api_request("/search", params={
-        "type": "identite",
-        "query": query_str,
-        "limit": 100
-    })
+    status, data = await api_request("/search", params={"type": "identite", "query": query_str, "limit": 100})
 
     if not data.get("success"):
         code = data.get("code", "")
-        if code in ("TIMEOUT", "CLIENT_ERROR") or code.startswith("HTTP_502") or code.startswith("HTTP_503") or code.startswith("HTTP_504"):
+        if code in ("TIMEOUT", "CLIENT_ERROR") or code.startswith("HTTP_50"):
             refund_credit(cluster_id, user_id)
-        err = data.get("error", "Erreur inconnue")
-        if len(err) > 300:
-            err = err[:297] + "..."
+        err = str(data.get("error", "Erreur inconnue"))[:300]
         embed = discord.Embed(title="❌ Erreur API", description=f"Code : `{data.get('code')}`\nMessage : {err}", color=BLACK)
         await interaction.followup.send(embed=embed, ephemeral=True)
         return
@@ -480,25 +453,35 @@ async def run_identity_search(interaction: discord.Interaction, query_str: str, 
         else:
             flat_records.append({"dataset": ds, "data": d})
 
-    view = UniversalPaginator(flat_records, query_str, credits, total, "identite", mode=mode)
+    # Filtre les fiches vides
+    flat_records = [r for r in flat_records if record_has_data(r)]
+
+    # Filtre Pro = uniquement France Travail, Basic = tout sauf France Travail
+    if mode == "pro":
+        filtered = [r for r in flat_records if "france travail" in r["dataset"].lower() or "francetravail" in r["dataset"].lower()]
+    else:
+        filtered = [r for r in flat_records if not ("france travail" in r["dataset"].lower() or "francetravail" in r["dataset"].lower())]
+
+    if not filtered:
+        refund_credit(cluster_id, user_id)
+        msg = "Aucune fiche France Travail trouvée pour ce mode Pro." if mode == "pro" else "Aucune fiche (hors France Travail) trouvée."
+        embed = discord.Embed(title="❌ Aucun résultat", description=msg, color=BLACK)
+        await interaction.followup.send(embed=embed, ephemeral=True)
+        return
+
+    view = UniversalPaginator(filtered, query_str, credits, len(filtered), "identite", mode=mode)
     await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
 
-# --- Fonction commune de recherche ---
+# --- Recherche générale ---
 async def execute_search(interaction: discord.Interaction, module_key: str, query_str: str, cluster_id: str, user_id: int):
     try:
-        status, data = await api_request("/search", params={
-            "type": module_key,
-            "query": query_str,
-            "limit": 100
-        })
+        status, data = await api_request("/search", params={"type": module_key, "query": query_str, "limit": 100})
 
         if not data.get("success"):
             code = data.get("code", "")
-            if code in ("TIMEOUT", "CLIENT_ERROR") or code.startswith("HTTP_502") or code.startswith("HTTP_503") or code.startswith("HTTP_504"):
+            if code in ("TIMEOUT", "CLIENT_ERROR") or code.startswith("HTTP_50"):
                 refund_credit(cluster_id, user_id)
-            err = data.get("error", "Erreur inconnue")
-            if len(err) > 300:
-                err = err[:297] + "..."
+            err = str(data.get("error", "Erreur inconnue"))[:300]
             embed = discord.Embed(title="❌ Erreur API", description=f"Code : `{data.get('code')}`\nMessage : {err}", color=BLACK)
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
@@ -525,13 +508,22 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
             else:
                 flat_records.append({"dataset": ds, "data": d})
 
-        view = UniversalPaginator(flat_records, query_str, credits, total, module_key, mode="basic")
+        # Filtre les fiches vides
+        flat_records = [r for r in flat_records if record_has_data(r)]
+
+        if not flat_records:
+            refund_credit(cluster_id, user_id)
+            embed = discord.Embed(title="❌ Aucun résultat exploitable", description="Les fiches renvoyées sont vides.", color=BLACK)
+            await interaction.followup.send(embed=embed, ephemeral=True)
+            return
+
+        view = UniversalPaginator(flat_records, query_str, credits, len(flat_records), module_key, mode="basic")
         await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
 
     except Exception as e:
         refund_credit(cluster_id, user_id)
         try:
-            embed = discord.Embed(title="❌ Erreur interne", description=f"Une erreur est survenue : `{type(e).__name__}: {str(e)[:300]}`", color=BLACK)
+            embed = discord.Embed(title="❌ Erreur interne", description=f"`{type(e).__name__}: {str(e)[:300]}`", color=BLACK)
             if interaction.response.is_done():
                 await interaction.followup.send(embed=embed, ephemeral=True)
             else:
@@ -539,7 +531,7 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
         except Exception:
             pass
 
-# --- Modal standard ---
+# --- Modals & Panel ---
 class RequestModal(discord.ui.Modal):
     def __init__(self, module_key):
         module = MODULES[module_key]
@@ -550,7 +542,7 @@ class RequestModal(discord.ui.Modal):
 
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user
-        ip = getattr(member, "ip", None)  # non fourni par Discord, laissé à None par défaut
+        ip = getattr(member, "ip", None)
         register_ip(member.id, ip)
         cluster = get_cluster_id(member.id, ip)
 
@@ -568,7 +560,6 @@ class RequestModal(discord.ui.Modal):
 
         await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id)
 
-# --- Modal Recherche Avancée ---
 class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
     def __init__(self):
         super().__init__()
@@ -577,11 +568,7 @@ class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
         self.cp = discord.ui.TextInput(label="Code postal", placeholder="75012", required=False)
         self.ville = discord.ui.TextInput(label="Ville", placeholder="PARIS", required=False)
         self.age = discord.ui.TextInput(label="Âge", placeholder="35", required=False)
-        self.add_item(self.nom)
-        self.add_item(self.prenom)
-        self.add_item(self.cp)
-        self.add_item(self.ville)
-        self.add_item(self.age)
+        self.add_item(self.nom); self.add_item(self.prenom); self.add_item(self.cp); self.add_item(self.ville); self.add_item(self.age)
 
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user
@@ -594,21 +581,14 @@ class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
 
-        parts = []
-        if self.nom.value.strip(): parts.append(self.nom.value.strip())
-        if self.prenom.value.strip(): parts.append(self.prenom.value.strip())
-        if self.cp.value.strip(): parts.append(self.cp.value.strip())
-        if self.ville.value.strip(): parts.append(self.ville.value.strip())
-        if self.age.value.strip(): parts.append(self.age.value.strip())
-
+        parts = [v.strip() for v in [self.nom.value, self.prenom.value, self.cp.value, self.ville.value, self.age.value] if v.strip()]
         if not parts:
             refund_credit(cluster, member.id)
             await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
             return
 
-        query_str = " ".join(parts)
         await interaction.response.defer(ephemeral=True)
-        await execute_search(interaction, "advanced", query_str, cluster, member.id)
+        await execute_search(interaction, "advanced", " ".join(parts), cluster, member.id)
 
 class RequestModalButton(discord.ui.View):
     def __init__(self, module_key):
@@ -637,8 +617,7 @@ class ReviewModal(discord.ui.Modal, title="📝 Donner ton avis"):
         super().__init__()
         self.note = discord.ui.TextInput(label="Note sur 10", placeholder="Ex: 9", min_length=1, max_length=2, required=True)
         self.commentaire = discord.ui.TextInput(label="Commentaire", placeholder="Ton avis (sans liens)", style=discord.TextStyle.paragraph, max_length=500, required=True)
-        self.add_item(self.note)
-        self.add_item(self.commentaire)
+        self.add_item(self.note); self.add_item(self.commentaire)
     async def on_submit(self, interaction: discord.Interaction):
         if not self.note.value.isdigit() or not (0 <= int(self.note.value) <= 10):
             await interaction.response.send_message("❌ Note entre 0 et 10.", ephemeral=True); return
