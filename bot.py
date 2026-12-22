@@ -17,7 +17,7 @@ load_dotenv()
 TOKEN = os.getenv("DISCORD_TOKEN")
 API_KEY = os.getenv("BREACHSCAN_KEY")
 BASE_URL = "https://breachscan.bio/api/public/v1"
-REVIEW_CHANNEL_ID = int(os.getenv("REVIEW_CHANNEL_ID"))
+REVIEW_CHANNEL_ID = int(os.getenv("REVIEW_CHANNEL_ID", "1584429091455770774"))
 
 UNLIMITED_IDS = {
     365865004429213697,
@@ -204,7 +204,6 @@ def format_value(v):
         return [str(x).strip() for x in v if not is_empty(x)]
     return str(v).strip()
 
-# --- Emojis enrichis ---
 EMOJI_MAP = {
     "civilité": "🪪", "civilite": "🪪", "prenom": "👤", "nom": "🧑",
     "nom_prenom": "🧑", "telephone": "☎️", "telephones": "☎️", "tel": "☎️", "phone": "☎️",
@@ -263,11 +262,17 @@ class UniversalPaginator(discord.ui.View):
         data = rec.get("data", {})
         flat = flatten_dict(data)
 
+        is_pro = (self.module_key == "identite" and self.mode == "pro")
+        panel_label = "Document" if is_pro else "Panel"
+
         lines = []
         lines.append("```")
-        lines.append(f"🕵️ {MODULES[self.module_key]['label']} — {self.query}")
+        if is_pro:
+            lines.append(f"📄 Document — {self.query}")
+        else:
+            lines.append(f"🕵️ {MODULES[self.module_key]['label']} — {self.query}")
         lines.append("")
-        lines.append(f"📄 Panel • {idx+1}/{len(self.records)}")
+        lines.append(f"📄 {panel_label} • {idx+1}/{len(self.records)}")
         lines.append("")
         lines.append(f"📁 Source : {ds}")
 
@@ -276,30 +281,24 @@ class UniversalPaginator(discord.ui.View):
             prenom = flat.get("prenom") or flat.get("firstname")
             tel = flat.get("telephone") or flat.get("telephones") or flat.get("tel") or flat.get("phone")
             if not is_empty(nom):
-                lines.append("")
-                lines.append(f"🧑 Nom : {nom}")
+                lines.append(""); lines.append(f"🧑 Nom : {nom}")
             if not is_empty(prenom):
-                lines.append("")
-                lines.append(f"👤 Prenom : {prenom}")
+                lines.append(""); lines.append(f"👤 Prenom : {prenom}")
             if not is_empty(tel):
-                lines.append("")
-                lines.append(f"☎️ Telephone : {tel}")
+                lines.append(""); lines.append(f"☎️ Telephone : {tel}")
 
-        elif self.module_key == "identite" and self.mode == "pro":
+        elif is_pro:
             nom = flat.get("nom") or flat.get("nom_famille") or flat.get("lastname")
             prenom = flat.get("prenom") or flat.get("firstname")
             if not is_empty(nom):
-                lines.append("")
-                lines.append(f"🧑 Nom : {nom}")
+                lines.append(""); lines.append(f"🧑 Nom : {nom}")
             if not is_empty(prenom):
-                lines.append("")
-                lines.append(f"👤 Prenom : {prenom}")
+                lines.append(""); lines.append(f"👤 Prenom : {prenom}")
 
             def add_field(key, label, emoji="▫️"):
                 v = flat.get(key)
                 if not is_empty(v):
-                    lines.append("")
-                    lines.append(f"{emoji} {label} : {v}")
+                    lines.append(""); lines.append(f"{emoji} {label} : {v}")
 
             add_field("date_naissance", "Date de naissance", "🎂")
             add_field("genre", "Genre", "⚧")
@@ -316,7 +315,6 @@ class UniversalPaginator(discord.ui.View):
             add_field("date_inscription", "Date d'inscription", "📅")
             add_field("date_actualisation", "Dernière actualisation", "📅")
             add_field("nom_structure", "Structure", "🏢")
-
         else:
             priority_order = [
                 "nom", "prenom", "nom_prenom", "qualite", "civilite",
@@ -349,7 +347,11 @@ class UniversalPaginator(discord.ui.View):
                     shown_keys.add(key)
 
             if self.module_key == "discord":
-                prevnames_keys = [k for k in flat.keys() if "prevname" in k.lower() or "ancien" in k.lower() or "previous" in k.lower() or "alias" in k.lower()]
+                prevnames_keys = [
+                    k for k in flat.keys()
+                    if "prevname" in k.lower() or "ancien" in k.lower()
+                    or "previous" in k.lower() or "alias" in k.lower()
+                ]
                 all_prevnames = []
                 for pk in prevnames_keys:
                     val = flat[pk]
@@ -385,6 +387,9 @@ class UniversalPaginator(discord.ui.View):
         lines.append("```")
 
         desc = "\n".join(lines)
+        if len(desc) > 3950:
+            desc = desc[:3900] + "\n... [tronqué] ...\n```"
+
         embed = discord.Embed(description=desc, color=BLACK)
         self._cache[idx] = embed
         return embed
@@ -437,7 +442,8 @@ async def run_identity_search(interaction: discord.Interaction, query_str: str, 
 
     if not results or total == 0:
         refund_credit(cluster_id, user_id)
-        embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour : `{query_str}`", color=BLACK)
+        msg = "Aucun document trouvé. Essayez le résultat Basic." if mode == "pro" else f"Aucune fiche trouvée pour : `{query_str}`"
+        embed = discord.Embed(title="❌ Aucun résultat", description=msg, color=BLACK)
         embed.set_footer(text=f"DataFix • Crédits API : {credits}")
         await interaction.followup.send(embed=embed, ephemeral=True)
         return
@@ -453,10 +459,8 @@ async def run_identity_search(interaction: discord.Interaction, query_str: str, 
         else:
             flat_records.append({"dataset": ds, "data": d})
 
-    # Filtre les fiches vides
     flat_records = [r for r in flat_records if record_has_data(r)]
 
-    # Filtre Pro = uniquement France Travail, Basic = tout sauf France Travail
     if mode == "pro":
         filtered = [r for r in flat_records if "france travail" in r["dataset"].lower() or "francetravail" in r["dataset"].lower()]
     else:
@@ -464,7 +468,7 @@ async def run_identity_search(interaction: discord.Interaction, query_str: str, 
 
     if not filtered:
         refund_credit(cluster_id, user_id)
-        msg = "Aucune fiche France Travail trouvée pour ce mode Pro." if mode == "pro" else "Aucune fiche (hors France Travail) trouvée."
+        msg = "Aucun document trouvé. Essayez le résultat Basic." if mode == "pro" else "Aucune fiche trouvée (hors France Travail)."
         embed = discord.Embed(title="❌ Aucun résultat", description=msg, color=BLACK)
         await interaction.followup.send(embed=embed, ephemeral=True)
         return
@@ -508,7 +512,6 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
             else:
                 flat_records.append({"dataset": ds, "data": d})
 
-        # Filtre les fiches vides
         flat_records = [r for r in flat_records if record_has_data(r)]
 
         if not flat_records:
