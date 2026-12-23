@@ -655,4 +655,230 @@ class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
 
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
             embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
-            await interaction.response.send_message(embed=embed
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
+
+        parts = [v.strip() for v in [self.nom.value, self.prenom.value, self.cp.value, self.ville.value, self.age.value, self.tel.value] if v.strip()]
+        if not parts:
+            refund_credit(cluster, member.id)
+            await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        await execute_search(interaction, "advanced", " ".join(parts), cluster, member.id)
+
+class IPModal(discord.ui.Modal, title="🌐 IP Lookup"):
+    def __init__(self):
+        super().__init__()
+        self.ip = discord.ui.TextInput(label="Adresse IP", placeholder="91.128.103.196", required=True)
+        self.add_item(self.ip)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        member = interaction.user
+        ip = getattr(member, "ip", None)
+        register_ip(member.id, ip)
+        cluster = get_cluster_id(member.id, ip)
+
+        if not is_unlimited(member.id) and not use_credit(cluster, member.id):
+            embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        await execute_ip_lookup(interaction, self.ip.value.strip(), cluster, member.id)
+
+class RequestModal(discord.ui.Modal):
+    def __init__(self, module_key):
+        module = MODULES[module_key]
+        super().__init__(title=f"Requête : {module['label']}")
+        self.module_key = module_key
+        self.query = discord.ui.TextInput(label="Cible", placeholder=module["example"], required=True)
+        self.add_item(self.query)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        member = interaction.user
+        ip = getattr(member, "ip", None)
+        register_ip(member.id, ip)
+        cluster = get_cluster_id(member.id, ip)
+
+        if not is_unlimited(member.id) and not use_credit(cluster, member.id):
+            embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id)
+
+class OpenModalButton(discord.ui.View):
+    def __init__(self, module_key):
+        super().__init__(timeout=180)
+        self.module_key = module_key
+
+    @discord.ui.button(label="📝 Ouvrir le formulaire", style=discord.ButtonStyle.primary)
+    async def open_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.module_key == "advanced":
+            await interaction.response.send_modal(AdvancedModal())
+        elif self.module_key == "ip":
+            await interaction.response.send_modal(IPModal())
+        else:
+            await interaction.response.send_modal(RequestModal(self.module_key))
+
+class ModuleSelect(discord.ui.Select):
+    def __init__(self):
+        options = [
+            discord.SelectOption(label=m["label"], value=key, description=m["desc"][:100])
+            for key, m in list(MODULES.items())[:25]
+        ]
+        super().__init__(placeholder="🔍 Choisir un module...", min_values=1, max_values=1, options=options, row=0)
+
+    async def callback(self, interaction: discord.Interaction):
+        key = self.values[0]
+        m = MODULES[key]
+        await interaction.response.defer(ephemeral=True)
+        embed = discord.Embed(
+            title=f"📂 {m['label']}",
+            description=f"{m['desc']}\n\nClique sur **Ouvrir le formulaire** pour lancer la requête.",
+            color=BLACK
+        )
+        embed.add_field(name="Format attendu", value=m["example"], inline=False)
+        await interaction.followup.send(embed=embed, view=OpenModalButton(key), ephemeral=True)
+
+class LaunchSearchView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=180)
+        self.add_item(ModuleSelect())
+
+class ReviewModal(discord.ui.Modal, title="📝 Donner ton avis"):
+    def __init__(self):
+        super().__init__()
+        self.note = discord.ui.TextInput(label="Note sur 10", placeholder="Ex: 9", min_length=1, max_length=2, required=True)
+        self.commentaire = discord.ui.TextInput(label="Commentaire", placeholder="Ton avis (sans liens)", style=discord.TextStyle.paragraph, max_length=500, required=True)
+        self.add_item(self.note); self.add_item(self.commentaire)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not self.note.value.isdigit() or not (0 <= int(self.note.value) <= 10):
+            await interaction.response.send_message("❌ Note entre 0 et 10.", ephemeral=True)
+            return
+        if contains_forbidden_link(self.commentaire.value):
+            await interaction.response.send_message("❌ Liens interdits.", ephemeral=True)
+            return
+        channel = interaction.client.get_channel(REVIEW_CHANNEL_ID)
+        if not channel:
+            await interaction.response.send_message("❌ Salon avis introuvable.", ephemeral=True)
+            return
+        embed = discord.Embed(title="⭐ Nouvel Avis", color=BLACK)
+        embed.set_author(name=str(interaction.user), icon_url=interaction.user.display_avatar.url)
+        embed.add_field(name="Note", value=f"**{self.note.value}/10**", inline=True)
+        embed.add_field(name="Commentaire", value=self.commentaire.value, inline=False)
+        embed.set_footer(text="DataFix • Avis client")
+        await channel.send(embed=embed)
+        await interaction.response.send_message("✅ Merci ! Avis envoyé.", ephemeral=True)
+
+class PanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="🔍 Lancer une recherche", style=discord.ButtonStyle.secondary, custom_id="panel_search", row=0)
+    async def search_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        embed = discord.Embed(
+            title="🔍 Sélection du module",
+            description="Choisis un module dans le menu ci-dessous pour ouvrir directement son formulaire.",
+            color=BLACK
+        )
+        await interaction.response.send_message(embed=embed, view=LaunchSearchView(), ephemeral=True)
+
+    @discord.ui.button(label="💳 Credits", style=discord.ButtonStyle.secondary, custom_id="panel_credits", row=0)
+    async def credits_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        member = interaction.user
+        if is_unlimited(member.id):
+            embed = discord.Embed(title="💳 Tes crédits", description="♾️ Recherches illimitées.", color=BLACK)
+        else:
+            ip = getattr(member, "ip", None)
+            cluster = get_cluster_id(member.id, ip)
+            credits = get_credits(cluster, member.id)
+            embed = discord.Embed(title="💳 Tes crédits", description=f"Il te reste {credits} recherche(s) aujourd'hui.", color=BLACK)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @discord.ui.button(label="⭐ Avis", style=discord.ButtonStyle.secondary, custom_id="panel_review", row=0)
+    async def review_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(ReviewModal())
+
+class DataFixBot(commands.Bot):
+    def __init__(self):
+        intents = discord.Intents.default()
+        intents.message_content = True
+        super().__init__(command_prefix="+", intents=intents)
+
+    async def setup_hook(self):
+        await self.tree.sync()
+        print("✅ Slash commands synchronisées.")
+
+bot = DataFixBot()
+
+def build_panel_embed():
+    embed = discord.Embed(
+        title="DataFix LOOKUP — Panel",
+        description=(
+            "🔐 **Utilisation Responsable**\n"
+            "Vous êtes seuls responsables de vos actions sur cet outil.\n"
+            "Toute utilisation à des fins de doxxing ou harcèlement entraînera un **ban définitif** sans avertissement.\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
+            "📌 **Modules disponibles :**\n\n"
+            "🔎 **Recherche Avancée**\n"
+            "Formulaire multi-critères (Nom, Prénom, CP, Ville, Âge, Téléphone).\n\n"
+            "🌐 **IP Lookup**\n"
+            "Géolocalisation, FAI, réseau, sécurité et abus d'une IP.\n\n"
+            "🕵️ **Modules sociaux & Discord**\n"
+            "Pseudos, historiques, archives.\n\n"
+            "📄 **Documents & bases publiques**\n"
+            "Identité, véhicules, entreprises, etc.\n\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        ),
+        color=BLACK
+    )
+    embed.add_field(name="🟢 Services", value="`+ En ligne`", inline=False)
+    if os.path.exists(BANNER_PATH):
+        embed.set_image(url="attachment://banner.png")
+    embed.set_footer(text="DataFix • Panel")
+    return embed
+
+@bot.command(name="panel")
+async def panel(ctx):
+    print(f"📥 +panel reçu dans {ctx.channel.name} par {ctx.author}")
+    if os.path.exists(BANNER_PATH):
+        file = discord.File(BANNER_PATH, filename="banner.png")
+        await ctx.send(embed=build_panel_embed(), view=PanelView(), file=file)
+    else:
+        await ctx.send(embed=build_panel_embed(), view=PanelView())
+
+@bot.tree.command(name="panel", description="Ouvrir le panel DataFix")
+async def slash_panel(interaction: discord.Interaction):
+    if os.path.exists(BANNER_PATH):
+        file = discord.File(BANNER_PATH, filename="banner.png")
+        await interaction.response.send_message(embed=build_panel_embed(), view=PanelView(), file=file)
+    else:
+        await interaction.response.send_message(embed=build_panel_embed(), view=PanelView())
+
+@bot.event
+async def on_ready():
+    print(f"✅ Connecté en tant que {bot.user}")
+    print(f"📡 Sur {len(bot.guilds)} serveur(s)")
+    await bot.change_presence(status=discord.Status.dnd, activity=discord.Activity(type=discord.ActivityType.watching, name="DataFix"))
+    print("🔴 Statut DND activé.")
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"DataFix bot is alive")
+
+    def log_message(self, *args):
+        pass
+
+def run_health_server():
+    port = int(os.getenv("PORT", 10000))
+    HTTPServer(("0.0.0.0", port), HealthHandler).serve_forever()
+
+if __name__ == "__main__":
+    threading.Thread(target=run_health_server, daemon=True).start()
+    bot.run(TOKEN)
