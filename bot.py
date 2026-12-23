@@ -34,7 +34,7 @@ IP_FILE = os.path.join(BASE_DIR, "ip_accounts.json")
 
 DAILY_CREDITS = 5
 
-# --- Emojis personnalisés ---
+# --- Emojis personnalisés DataFix ---
 EMOJI_LOUPE = "<:loupe:1585351746912395284>"
 EMOJI_FICHIER = "<a:fichier:1585349923765882964>"
 EMOJI_TME = "<:tme:1585348756948390061>"
@@ -237,25 +237,90 @@ def format_value(v):
         return [str(x).strip() for x in v if not is_empty(x)]
     return str(v).strip()
 
-EMOJI_MAP = {
-    "civilité": "🪪", "civilite": "🪪", "prenom": "👤", "nom": "🧑",
-    "nom_prenom": "🧑", "telephone": "☎️", "telephones": "☎️", "tel": "☎️", "phone": "☎️",
-    "email": "📩", "mail": "📩",
-    "adresse": "🏠", "address": "🏠", "ville": "🌆", "city": "🌆",
-    "code_postal": "📮", "cp": "📮", "zip": "📮", "pays": "🌍",
-    "date_naissance": "🎂", "naissance": "🎂", "birth": "🎂", "age": "🎂",
-    "id": "🆔", "user_id": "🆔", "discord_id": "🆔",
-    "username": "🏷️", "pseudo": "🏷️", "display_name": "🏷️",
-    "prevname": "🏷️", "prevnames": "🏷️", "previous_usernames": "🏷️", "aliases": "🏷️",
-    "ancien_nom": "🏷️", "anciens_pseudos": "🏷️",
-    "created_at": "📅", "latest_post_date": "📅", "occupation": "💼",
-    "metro": "📍", "criteria": "🔎", "fallback": "♻️", "genre": "⚧", "sexe": "⚧",
-    "situation": "📌", "statut": "📌", "qualite": "👤", "matricule": "🆔",
-    "identifiant": "🆔", "categorie": "📁", "date_inscription": "📅",
-    "date_actualisation": "📅", "nom_structure": "🏢", "structure": "🏢",
-    "date_creation": "📅", "id_original": "🆔", "allocataire": "👨‍👩‍👧",
-    "creation": "📅",
+# --- Système de résultat style lookup.js ---
+IGNORED_FIELDS = {
+    "_confidence", "_es_ids", "_source_files", "timestamp", "provider", "score",
+    "offset", "created_at", "updated_at", "metadata", "file", "meta", "ok",
+    "query", "result", "sources", "time_ms", "source", "field", "value",
+    "status", "category", "rec", "db", "total", "totalcount"
 }
+
+PRETTY_LABELS = {
+    "username": "Nom d'utilisateur",
+    "usernames": "Pseudos",
+    "old_username": "Ancien pseudo",
+    "old_usernames": "Anciens pseudos",
+    "previous_usernames": "Anciens pseudos",
+    "prevnames": "Anciens pseudos",
+    "previous_names": "Anciens noms",
+    "global_name": "Nom affiché",
+    "display_name": "Nom affiché",
+    "nickname": "Surnom",
+    "avatar": "Avatar",
+    "created_at": "Créé le",
+    "id": "ID",
+    "guild_id": "ID du serveur",
+    "guild": "Serveur",
+    "guilds": "Serveurs",
+    "presence": "Présence",
+    "voice_sessions": "Sessions vocales",
+    "linked_accounts": "Comptes liés",
+    "roblox": "Roblox",
+    "fivem": "FiveM",
+    "steam": "Steam",
+    "xbox": "Xbox",
+    "medal": "Medal",
+    "email": "Email",
+    "phone": "Téléphone",
+    "ip": "Adresse IP",
+    "name": "Nom",
+    "source": "Source",
+    "database": "Base de données",
+    "history": "Historique",
+}
+
+def human_label(key):
+    low = str(key).lower()
+    if low in PRETTY_LABELS:
+        return PRETTY_LABELS[low]
+    clean = re.sub(r"[_-]+", " ", str(key))
+    clean = re.sub(r"([a-z])([A-Z])", r"\1 \2", clean).strip()
+    return clean.capitalize() if clean else str(key)
+
+def is_empty_val(v):
+    if v is None or v == "":
+        return True
+    if isinstance(v, (list, dict)) and not v:
+        return True
+    return False
+
+def flatten_result(value, label=None, depth=0):
+    lines = []
+    if is_empty_val(value):
+        return lines
+    if depth > 7:
+        return [(label or "Résultat", json.dumps(value, ensure_ascii=False))]
+
+    if isinstance(value, list):
+        base = label or "Entrées"
+        if all(not isinstance(v, (dict, list)) for v in value):
+            return [(base, ", ".join(str(x) for x in value))]
+        for i, item in enumerate(value[:25]):
+            lines.extend(flatten_result(item, f"{base} #{i+1}", depth + 1))
+        if len(value) > 25:
+            lines.append((base, f"+{len(value)-25} autres entrées"))
+        return lines
+
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if is_empty_val(v):
+                continue
+            kl = human_label(k)
+            full = f"{label} → {kl}" if label else kl
+            lines.extend(flatten_result(v, full, depth + 1))
+        return lines
+
+    return [(label or "Résultat", str(value))]
 
 def record_has_data(rec):
     data = rec.get("data", {})
@@ -324,93 +389,28 @@ class UniversalPaginator(discord.ui.View):
         if idx in self._cache: return self._cache[idx]
 
         rec = self.records[idx]
-        ds = rec.get("dataset", "Inconnu")
-        data = rec.get("data", {})
-        flat = flatten_dict(data)
-
+        data = flatten_dict(rec.get("data", {}))
         emoji_mod = MODULES[self.module_key].get("emoji", "")
+        platform = MODULES[self.module_key]["label"]
+
         lines = []
         lines.append("```")
-        lines.append(f"{emoji_mod} {MODULES[self.module_key]['label']} — {self.query}")
+        lines.append(f"{emoji_mod} {platform} — {self.query}")
         lines.append("")
         lines.append(f"📄 Panel • {idx+1}/{len(self.records)}")
         lines.append("")
-        lines.append(f"📁 Source : {ds}")
+        lines.append(f"📁 Source : {rec.get('dataset', 'Inconnu')}")
 
-        IGNORE_KEYS = {
-            "index", "metadata_source", "metadata_logo", "fallback",
-            "fallback_source", "filters_display_name",
-            "result_criteria_display_name", "metadata"
-        }
-        priority_order = [
-            "civilite", "nom", "prenom", "nom_prenom",
-            "date_naissance", "naissance", "genre", "sexe", "situation",
-            "email", "mail", "telephone", "telephones", "tel", "phone",
-            "adresse", "address", "code_postal", "cp", "ville", "city",
-            "matricule", "id",
-            "username", "pseudo", "display_name",
-            "parent_civilite", "parent_nom", "parent_prenom",
-            "parent_telephone", "parent_email", "parent_matricule",
-        ]
-        shown_keys = set()
-        for key in priority_order:
-            if key in flat and not is_empty(flat[key]):
-                v = format_value(flat[key])
-                label = key.replace("_", " ").capitalize()
-                emoji = EMOJI_MAP.get(key, "▫️")
+        shown = set()
+        for k, v in data.items():
+            if k in IGNORED_FIELDS or k in shown or is_empty_val(v):
+                continue
+            for label, val in flatten_result(v, human_label(k)):
+                label_clean = re.sub(r"<a?:\w+:\d+>", "", str(label)).replace("**", "").strip()
+                val_clean = str(val).replace("`", "'")[:260]
                 lines.append("")
-                if isinstance(v, list):
-                    if len(v) == 1:
-                        lines.append(f"{emoji} {label} : {v[0]}")
-                    else:
-                        lines.append(f"{emoji} {label} :")
-                        for item in v:
-                            lines.append(f"  • {item}")
-                else:
-                    extra = ""
-                    if key in ("naissance", "date_naissance"):
-                        age = calc_age(v)
-                        if age: extra = f" ({age})"
-                    lines.append(f"{emoji} {label} : {v}{extra}")
-                shown_keys.add(key)
-
-        if self.module_key == "discord":
-            prevnames_keys = [
-                k for k in flat.keys()
-                if "prevname" in k.lower() or "ancien" in k.lower()
-                or "previous" in k.lower() or "alias" in k.lower()
-            ]
-            all_prevnames = []
-            for pk in prevnames_keys:
-                val = flat[pk]
-                if isinstance(val, list):
-                    all_prevnames.extend(str(x).strip() for x in val if not is_empty(x))
-                elif not is_empty(val):
-                    all_prevnames.append(str(val).strip())
-            if all_prevnames:
-                lines.append("")
-                lines.append("🏷️ Prevnames :")
-                for i, name in enumerate(all_prevnames, start=1):
-                    lines.append(f"  • prevname {i} : {name}")
-                shown_keys.update(prevnames_keys)
-
-        for k, v in flat.items():
-            if k in shown_keys or is_empty(v): continue
-            if any(k.lower().startswith(ig) for ig in IGNORE_KEYS): continue
-            if k.lower().startswith("parent_"): continue
-            val = format_value(v)
-            label = k.replace("_", " ").capitalize()
-            emoji = EMOJI_MAP.get(k, "▫️")
-            lines.append("")
-            if isinstance(val, list):
-                if len(val) == 1:
-                    lines.append(f"{emoji} {label} : {val[0]}")
-                else:
-                    lines.append(f"{emoji} {label} :")
-                    for item in val:
-                        lines.append(f"  • {item}")
-            else:
-                lines.append(f"{emoji} {label} : {val}")
+                lines.append(f"• {label_clean} : {val_clean}")
+            shown.add(k)
 
         lines.append("")
         lines.append(f"DataFix • Total : {self.total} • Crédits API : {self.credits}")
