@@ -114,7 +114,7 @@ LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
-# --- Modules ACTIFS (sans email, snapchat2, minecraft2) ---
+# --- Modules ACTIFS ---
 MODULES = {
     "advanced": {"label": "🔎 Recherche Avancée", "desc": "Recherche multi-critères.", "example": "Formulaire"},
     "ip": {"label": "🌐 IP Lookup", "desc": "Géolocalisation, FAI, sécurité d'une IP.", "example": "91.128.103.196"},
@@ -634,18 +634,20 @@ async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, clust
     embed = discord.Embed(description=desc, color=BLACK)
     await interaction.followup.send(embed=embed, ephemeral=True)
 
-# --- Modals ---
+# --- Modals (5 champs max pour Discord) ---
 class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
     def __init__(self):
         super().__init__()
         self.nom = discord.ui.TextInput(label="Nom", placeholder="Dupont", required=False)
         self.prenom = discord.ui.TextInput(label="Prénom", placeholder="Jean", required=False)
-        self.cp = discord.ui.TextInput(label="Code postal", placeholder="75012", required=False)
-        self.ville = discord.ui.TextInput(label="Ville", placeholder="PARIS", required=False)
+        self.cp_ville = discord.ui.TextInput(label="Code postal / Ville", placeholder="75012 PARIS", required=False)
         self.age = discord.ui.TextInput(label="Âge", placeholder="35", required=False)
         self.tel = discord.ui.TextInput(label="Téléphone", placeholder="0612345678", required=False)
-        self.add_item(self.nom); self.add_item(self.prenom); self.add_item(self.cp)
-        self.add_item(self.ville); self.add_item(self.age); self.add_item(self.tel)
+        self.add_item(self.nom)
+        self.add_item(self.prenom)
+        self.add_item(self.cp_ville)
+        self.add_item(self.age)
+        self.add_item(self.tel)
 
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user
@@ -655,61 +657,21 @@ class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
 
-        fields = {
-            "nom": self.nom.value.strip(),
-            "prenom": self.prenom.value.strip(),
-            "cp": self.cp.value.strip(),
-            "ville": self.ville.value.strip(),
-            "age": self.age.value.strip(),
-            "telephone": self.tel.value.strip(),
-        }
-        fields = {k: v for k, v in fields.items() if v}
-        if not fields:
+        parts = []
+        if self.nom.value.strip(): parts.append(self.nom.value.strip())
+        if self.prenom.value.strip(): parts.append(self.prenom.value.strip())
+        if self.cp_ville.value.strip(): parts.append(self.cp_ville.value.strip())
+        if self.age.value.strip(): parts.append(self.age.value.strip())
+        if self.tel.value.strip(): parts.append(self.tel.value.strip())
+
+        if not parts:
             refund_credit(cluster, member.id)
             await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
             return
 
-        query_structured = " ".join(f"{k}={v}" for k, v in fields.items())
+        query_str = " ".join(parts)
         await interaction.response.defer(ephemeral=True)
-
-        status, data = await api_request("/search", params={"type": "advanced", "query": query_structured, "limit": 100})
-
-        if not data.get("success") and data.get("code") in ("INVALID_QUERY", "INVALID_PARAMETER", "MODULE_UNAVAILABLE"):
-            simple_parts = [fields.get("nom", ""), fields.get("prenom", ""), fields.get("ville", "")]
-            query_simple = " ".join(p for p in simple_parts if p).strip()
-            if not query_simple:
-                query_simple = next(iter(fields.values()))
-            status, data = await api_request("/search", params={"type": "advanced", "query": query_simple, "limit": 100})
-
-        if not data.get("success"):
-            code = data.get("code", "")
-            if code in ("TIMEOUT", "CLIENT_ERROR") or str(code).startswith("HTTP_50"):
-                refund_credit(cluster, member.id)
-            err = str(data.get("error", "Erreur inconnue"))[:300]
-            embed = discord.Embed(title="❌ Erreur API", description=f"Code : `{data.get('code')}`\nMessage : {err}", color=BLACK)
-            await interaction.followup.send(embed=embed, ephemeral=True)
-            return
-
-        results = data.get("results", [])
-        total = data.get("total", 0)
-        credits = data.get("credits_left", "N/A")
-
-        if not results or total == 0:
-            refund_credit(cluster, member.id)
-            embed = discord.Embed(title="❌ Aucun résultat", description="Aucune fiche trouvée avec ces critères.", color=BLACK)
-            embed.set_footer(text=f"DataFix • Crédits API : {credits}")
-            await interaction.followup.send(embed=embed, ephemeral=True)
-            return
-
-        flat_records = extract_records(results)
-        if not flat_records:
-            refund_credit(cluster, member.id)
-            embed = discord.Embed(title="❌ Aucun résultat exploitable", description="Les fiches renvoyées sont vides.", color=BLACK)
-            await interaction.followup.send(embed=embed, ephemeral=True)
-            return
-
-        view = UniversalPaginator(flat_records, query_structured, credits, len(flat_records), "advanced")
-        await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
+        await execute_search(interaction, "advanced", query_str, cluster, member.id)
 
 class IPModal(discord.ui.Modal, title="🌐 IP Lookup"):
     def __init__(self):
@@ -773,7 +735,8 @@ class ReviewModal(discord.ui.Modal, title="📝 Donner ton avis"):
         super().__init__()
         self.note = discord.ui.TextInput(label="Note sur 10", placeholder="Ex: 9", min_length=1, max_length=2, required=True)
         self.commentaire = discord.ui.TextInput(label="Commentaire", placeholder="Ton avis (sans liens)", style=discord.TextStyle.paragraph, max_length=500, required=True)
-        self.add_item(self.note); self.add_item(self.commentaire)
+        self.add_item(self.note)
+        self.add_item(self.commentaire)
 
     async def on_submit(self, interaction: discord.Interaction):
         if not self.note.value.isdigit() or not (0 <= int(self.note.value) <= 10):
