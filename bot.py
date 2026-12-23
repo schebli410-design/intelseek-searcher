@@ -136,6 +136,37 @@ LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
+# --- Détection et validation Nom / Prénom ---
+NAME_CLEAN_RE = re.compile(r"[^a-zA-ZÀ-ÿ\s\-']")
+NAME_VALID_RE = re.compile(r"^[a-zA-ZÀ-ÿ][a-zA-ZÀ-ÿ\s\-']*$")
+
+def clean_name(value: str) -> str:
+    value = (value or "").strip()
+    value = NAME_CLEAN_RE.sub(" ", value)
+    value = re.sub(r"\s+", " ", value).strip()
+    return value
+
+def is_valid_name(value: str) -> bool:
+    value = clean_name(value)
+    if len(value) < 2:
+        return False
+    if any(ch.isdigit() for ch in value):
+        return False
+    if not NAME_VALID_RE.match(value):
+        return False
+    return True
+
+def detect_nom_prenom(text: str):
+    text = clean_name(text)
+    if not text:
+        return None, None
+    parts = text.split()
+    if len(parts) == 1:
+        return parts[0], None
+    if len(parts) == 2:
+        return parts[0], parts[1]
+    return parts[0], " ".join(parts[1:])
+
 # --- Modules ---
 MODULES = {
     "advanced": {"label": "Recherche Avancée", "emoji": EMOJI_LOUPE, "desc": "Recherche multi-critères.", "example": "Formulaire"},
@@ -273,7 +304,6 @@ def format_discord_history(records, query, credits, total):
     for rec in records:
         flat = flatten_dict(rec.get("data", {}))
 
-        # Prevnames
         prevnames = []
         for k, v in flat.items():
             kl = k.lower()
@@ -492,7 +522,7 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
         except Exception:
             pass
 
-# --- IP Lookup (inchangé, complet) ---
+# --- IP Lookup ---
 async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, cluster_id: str, user_id: int):
     status, data = await ipgeo_request(ip_str)
     if status != 200 or "error" in data:
@@ -553,13 +583,39 @@ class AdvancedModal(discord.ui.Modal, title="Recherche Avancée"):
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user
         cluster = get_cluster_id(member.id)
+
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
-            await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True); return
-        parts = [v.strip() for v in [self.nom_prenom.value, self.cp_ville.value, self.age.value, self.tel.value, self.extra.value] if v.strip()]
+            embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
+
+        raw_name = self.nom_prenom.value.strip()
+        if raw_name:
+            if not is_valid_name(raw_name):
+                refund_credit(cluster, member.id)
+                embed = discord.Embed(
+                    title="❌ Nom / Prénom invalide",
+                    description="Le nom ou prénom doit contenir uniquement des lettres, tirets ou apostrophes (min. 2 lettres, pas de chiffres).",
+                    color=BLACK
+                )
+                await interaction.response.send_message(embed=embed, ephemeral=True)
+                return
+
+        nom, prenom = detect_nom_prenom(raw_name)
+        nom_prenom_clean = " ".join(p for p in [nom, prenom] if p)
+
+        parts = [v.strip() for v in [
+            nom_prenom_clean, self.cp_ville.value, self.age.value, self.tel.value, self.extra.value
+        ] if v.strip()]
+
         if not parts:
-            refund_credit(cluster, member.id); await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True); return
+            refund_credit(cluster, member.id)
+            await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
+            return
+
+        query_str = " ".join(parts)
         await interaction.response.defer(ephemeral=True)
-        await execute_search(interaction, "advanced", " ".join(parts), cluster, member.id)
+        await execute_search(interaction, "advanced", query_str, cluster, member.id)
 
 class IPModal(discord.ui.Modal, title="IP Lookup"):
     def __init__(self):
@@ -589,7 +645,6 @@ class RequestModal(discord.ui.Modal):
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id)
 
-# --- Select ---
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
         options = []
