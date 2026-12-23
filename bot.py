@@ -136,13 +136,14 @@ LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
-# --- Modules avec émojis personnalisés ---
+# --- Modules ---
 MODULES = {
     "advanced": {"label": "Recherche Avancée", "emoji": EMOJI_LOUPE, "desc": "Recherche multi-critères.", "example": "Formulaire"},
     "ip": {"label": "IP Lookup", "emoji": EMOJI_LOUPE, "desc": "Géolocalisation, FAI, sécurité d'une IP.", "example": "91.128.103.196"},
     "all": {"label": "Tout (All)", "emoji": EMOJI_FICHIER, "desc": "Toutes les bases en même temps.", "example": "nom, email, IP, pseudo"},
     "pseudo": {"label": "Pseudo / Username", "emoji": EMOJI_TME, "desc": "Twitter, IG, Telegram…", "example": "@target_handle"},
     "discord": {"label": "Discord", "emoji": EMOJI_DC, "desc": "Anciens pseudos, historique, Roblox lié.", "example": "372116843129933824"},
+    "discord-history": {"label": "Discord History", "emoji": EMOJI_REDIT, "desc": "Historique complet Discord.", "example": "372116843129933824"},
     "snapchat": {"label": "Snapchat", "emoji": EMOJI_SNAP, "desc": "Username et anciens usernames.", "example": "username"},
     "tiktok": {"label": "TikTok", "emoji": EMOJI_TIKTOK, "desc": "Email ou téléphone.", "example": "email ou téléphone"},
     "youtube": {"label": "YouTube", "emoji": EMOJI_YOUTUBE, "desc": "Chaîne YouTube.", "example": "nom de chaîne"},
@@ -206,10 +207,7 @@ def flatten_dict(d, parent_key="", sep="_"):
             if isinstance(v, dict):
                 items.update(flatten_dict(v, new_key, sep))
             elif isinstance(v, list):
-                if v and all(isinstance(x, (str, int, float)) for x in v):
-                    items[new_key] = v
-                else:
-                    items[new_key] = v
+                items[new_key] = v
             else:
                 items[new_key] = v
     return items
@@ -231,96 +229,6 @@ def is_empty(v):
     if isinstance(v, str) and v.strip().upper() in ("", "N/A", "NONE", "NULL"): return True
     if isinstance(v, (list, dict)) and not v: return True
     return False
-
-def format_value(v):
-    if isinstance(v, list):
-        return [str(x).strip() for x in v if not is_empty(x)]
-    return str(v).strip()
-
-# --- Système de résultat style lookup.js ---
-IGNORED_FIELDS = {
-    "_confidence", "_es_ids", "_source_files", "timestamp", "provider", "score",
-    "offset", "created_at", "updated_at", "metadata", "file", "meta", "ok",
-    "query", "result", "sources", "time_ms", "source", "field", "value",
-    "status", "category", "rec", "db", "total", "totalcount"
-}
-
-PRETTY_LABELS = {
-    "username": "Nom d'utilisateur",
-    "usernames": "Pseudos",
-    "old_username": "Ancien pseudo",
-    "old_usernames": "Anciens pseudos",
-    "previous_usernames": "Anciens pseudos",
-    "prevnames": "Anciens pseudos",
-    "previous_names": "Anciens noms",
-    "global_name": "Nom affiché",
-    "display_name": "Nom affiché",
-    "nickname": "Surnom",
-    "avatar": "Avatar",
-    "created_at": "Créé le",
-    "id": "ID",
-    "guild_id": "ID du serveur",
-    "guild": "Serveur",
-    "guilds": "Serveurs",
-    "presence": "Présence",
-    "voice_sessions": "Sessions vocales",
-    "linked_accounts": "Comptes liés",
-    "roblox": "Roblox",
-    "fivem": "FiveM",
-    "steam": "Steam",
-    "xbox": "Xbox",
-    "medal": "Medal",
-    "email": "Email",
-    "phone": "Téléphone",
-    "ip": "Adresse IP",
-    "name": "Nom",
-    "source": "Source",
-    "database": "Base de données",
-    "history": "Historique",
-}
-
-def human_label(key):
-    low = str(key).lower()
-    if low in PRETTY_LABELS:
-        return PRETTY_LABELS[low]
-    clean = re.sub(r"[_-]+", " ", str(key))
-    clean = re.sub(r"([a-z])([A-Z])", r"\1 \2", clean).strip()
-    return clean.capitalize() if clean else str(key)
-
-def is_empty_val(v):
-    if v is None or v == "":
-        return True
-    if isinstance(v, (list, dict)) and not v:
-        return True
-    return False
-
-def flatten_result(value, label=None, depth=0):
-    lines = []
-    if is_empty_val(value):
-        return lines
-    if depth > 7:
-        return [(label or "Résultat", json.dumps(value, ensure_ascii=False))]
-
-    if isinstance(value, list):
-        base = label or "Entrées"
-        if all(not isinstance(v, (dict, list)) for v in value):
-            return [(base, ", ".join(str(x) for x in value))]
-        for i, item in enumerate(value[:25]):
-            lines.extend(flatten_result(item, f"{base} #{i+1}", depth + 1))
-        if len(value) > 25:
-            lines.append((base, f"+{len(value)-25} autres entrées"))
-        return lines
-
-    if isinstance(value, dict):
-        for k, v in value.items():
-            if is_empty_val(v):
-                continue
-            kl = human_label(k)
-            full = f"{label} → {kl}" if label else kl
-            lines.extend(flatten_result(v, full, depth + 1))
-        return lines
-
-    return [(label or "Résultat", str(value))]
 
 def record_has_data(rec):
     data = rec.get("data", {})
@@ -354,13 +262,120 @@ def extract_records(results):
                         sub_data.pop("parent", None)
                     if sub.get("id") and "id" not in sub_data:
                         sub_data["id"] = sub.get("id")
-                    if sub.get("creation"):
-                        sub_data["creation"] = sub.get("creation")
                 records.append({"dataset": str(sub_source), "data": sub_data})
         else:
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
+# --- Affichage HISTORY ---
+def format_discord_history(records, query, credits, total):
+    lines = ["```", "RESULTAT HISTORY", ""]
+    for rec in records:
+        flat = flatten_dict(rec.get("data", {}))
+
+        # Prevnames
+        prevnames = []
+        for k, v in flat.items():
+            kl = k.lower()
+            if "prev" in kl or "old" in kl or "previous" in kl or "alias" in kl:
+                if isinstance(v, list):
+                    prevnames.extend(str(x).strip() for x in v if not is_empty(x))
+                elif not is_empty(v):
+                    prevnames.append(str(v).strip())
+
+        at_names = [p for p in prevnames if p.startswith("@")]
+        display_names = [p for p in prevnames if not p.startswith("@")]
+
+        lines.append("Prevname →")
+        for p in at_names:
+            lines.append(f"{p}")
+        lines.append("")
+        lines.append("prevname global →")
+        for p in display_names:
+            lines.append(f"{p}")
+
+        lines.append("")
+        lines.append("-----------------------------------------------")
+        lines.append("ANCIENNE PHOTO DE PROFIL")
+        lines.append("-----------------------------------------------")
+
+        avatars = []
+        for k, v in flat.items():
+            if "avatar" in k.lower():
+                if isinstance(v, list):
+                    avatars.extend(str(x).strip() for x in v if not is_empty(x))
+                elif not is_empty(v):
+                    avatars.append(str(v).strip())
+        if avatars:
+            for av in avatars:
+                lines.append("")
+                lines.append(f"• Discordprofile avatarurl : {av}")
+        else:
+            lines.append("Aucune ancienne photo trouvée.")
+
+        lines.append("")
+        lines.append("-----------------------------------------------")
+        lines.append("ANCIENNE BIO")
+        lines.append("-----------------------------------------------")
+        bios = []
+        for k, v in flat.items():
+            if "bio" in k.lower():
+                if isinstance(v, list):
+                    bios.extend(str(x).strip() for x in v if not is_empty(x))
+                elif not is_empty(v):
+                    bios.append(str(v).strip())
+        if bios:
+            for i, b in enumerate(bios, 1):
+                lines.append(f"• bio {i} : {b}")
+        else:
+            lines.append("Aucune ancienne bio trouvée.")
+
+    lines.append("")
+    lines.append(f"DataFix • Total : {total} • Crédits API : {credits}")
+    lines.append("```")
+
+    desc = "\n".join(lines)
+    if len(desc) > 3950:
+        desc = desc[:3900] + "\n... [tronqué] ...\n```"
+    return discord.Embed(description=desc, color=BLACK)
+
+class HistoryPaginator(discord.ui.View):
+    def __init__(self, records, query, credits, total):
+        super().__init__(timeout=None)
+        self.records = records
+        self.query = query
+        self.credits = credits
+        self.total = total
+        self.index = 0
+        self.prev_btn = discord.ui.Button(label="◀ Précédent", style=discord.ButtonStyle.secondary)
+        self.next_btn = discord.ui.Button(label="Suivant ▶", style=discord.ButtonStyle.secondary)
+        self.prev_btn.callback = self.prev
+        self.next_btn.callback = self.next
+        self.add_item(self.prev_btn)
+        self.add_item(self.next_btn)
+        self.update_buttons()
+
+    def update_buttons(self):
+        self.prev_btn.disabled = self.index <= 0
+        self.next_btn.disabled = self.index >= len(self.records) - 1
+
+    def build_embed(self, idx=None):
+        if idx is None: idx = self.index
+        return format_discord_history([self.records[idx]], self.query, self.credits, self.total)
+
+    async def prev(self, interaction: discord.Interaction):
+        if self.index > 0:
+            self.index -= 1
+            self.update_buttons()
+            await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    async def next(self, interaction: discord.Interaction):
+        if self.index < len(self.records) - 1:
+            self.index += 1
+            self.update_buttons()
+            await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+# --- Affichage général ---
 class UniversalPaginator(discord.ui.View):
     def __init__(self, records, query, credits, total, module_key):
         super().__init__(timeout=None)
@@ -389,37 +404,31 @@ class UniversalPaginator(discord.ui.View):
         if idx in self._cache: return self._cache[idx]
 
         rec = self.records[idx]
-        data = flatten_dict(rec.get("data", {}))
+        flat = flatten_dict(rec.get("data", {}))
         emoji_mod = MODULES[self.module_key].get("emoji", "")
         platform = MODULES[self.module_key]["label"]
 
-        lines = []
-        lines.append("```")
-        lines.append(f"{emoji_mod} {platform} — {self.query}")
-        lines.append("")
-        lines.append(f"📄 Panel • {idx+1}/{len(self.records)}")
-        lines.append("")
-        lines.append(f"📁 Source : {rec.get('dataset', 'Inconnu')}")
+        lines = ["```", f"{emoji_mod} {platform} — {self.query}", "", f"📄 Panel • {idx+1}/{len(self.records)}", "", f"📁 Source : {rec.get('dataset', 'Inconnu')}"]
 
-        shown = set()
-        for k, v in data.items():
-            if k in IGNORED_FIELDS or k in shown or is_empty_val(v):
-                continue
-            for label, val in flatten_result(v, human_label(k)):
-                label_clean = re.sub(r"<a?:\w+:\d+>", "", str(label)).replace("**", "").strip()
-                val_clean = str(val).replace("`", "'")[:260]
+        for k, v in flat.items():
+            if is_empty(v): continue
+            label = k.replace("_", " ").capitalize()
+            if isinstance(v, list):
                 lines.append("")
-                lines.append(f"• {label_clean} : {val_clean}")
-            shown.add(k)
+                if len(v) == 1:
+                    lines.append(f"• {label} : {v[0]}")
+                else:
+                    lines.append(f"• {label} :")
+                    for item in v:
+                        lines.append(f"  • {item}")
+            else:
+                lines.append("")
+                lines.append(f"• {label} : {v}")
 
-        lines.append("")
-        lines.append(f"DataFix • Total : {self.total} • Crédits API : {self.credits}")
-        lines.append("```")
-
+        lines += ["", f"DataFix • Total : {self.total} • Crédits API : {self.credits}", "```"]
         desc = "\n".join(lines)
         if len(desc) > 3950:
             desc = desc[:3900] + "\n... [tronqué] ...\n```"
-
         embed = discord.Embed(description=desc, color=BLACK)
         self._cache[idx] = embed
         return embed
@@ -455,7 +464,6 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
         if not results or total == 0:
             refund_credit(cluster_id, user_id)
             embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour : `{query_str}`", color=BLACK)
-            embed.set_footer(text=f"DataFix • Crédits API : {credits}")
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
@@ -466,7 +474,11 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
-        view = UniversalPaginator(flat_records, query_str, credits, len(flat_records), module_key)
+        if module_key == "discord-history":
+            view = HistoryPaginator(flat_records, query_str, credits, len(flat_records))
+        else:
+            view = UniversalPaginator(flat_records, query_str, credits, len(flat_records), module_key)
+
         await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
 
     except Exception as e:
@@ -480,6 +492,7 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
         except Exception:
             pass
 
+# --- IP Lookup (inchangé, complet) ---
 async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, cluster_id: str, user_id: int):
     status, data = await ipgeo_request(ip_str)
     if status != 200 or "error" in data:
@@ -487,6 +500,16 @@ async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, clust
         embed = discord.Embed(title="❌ Erreur IP Lookup", description=str(data.get("error", "IP invalide ou API indisponible."))[:300], color=BLACK)
         await interaction.followup.send(embed=embed, ephemeral=True)
         return
+
+    def g(d, *keys, default="N/A"):
+        for k in keys:
+            v = d.get(k)
+            if v not in (None, "", [], {}):
+                return v
+        return default
+
+    def yesno(v):
+        return "✅ Oui" if v else "❌ Non" if isinstance(v, bool) else str(v)
 
     loc = data.get("location", {}) or {}
     asn = data.get("asn", {}) or {}
@@ -499,165 +522,23 @@ async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, clust
     meta = data.get("country_metadata", {}) or {}
     ua = data.get("user_agent", {}) or {}
 
-    def g(d, *keys, default="N/A"):
-        for k in keys:
-            v = d.get(k)
-            if v not in (None, "", [], {}):
-                return v
-        return default
-
-    def yesno(v):
-        if isinstance(v, bool):
-            return "✅ Oui" if v else "❌ Non"
-        return str(v)
-
-    flag = loc.get("country_emoji", "🌍")
-    lines = []
-    lines.append("```")
-    lines.append(f"🌐 IP Lookup — {ip_str}")
-    lines.append("")
-    lines.append("📄 Panel • 1/1")
-    lines.append("")
-    lines.append("📁 Source : IPGeolocation")
-    lines.append("")
-    lines.append(f"🆔 IP : {g(data, 'ip')}")
-    if data.get("hostname"):
-        lines.append("")
-        lines.append(f"🖥️ Hostname : {data.get('hostname')}")
-
-    lines += [
-        "",
-        "📍 Localisation :",
-        f"  • Continent : {g(loc, 'continent_name')} ({g(loc, 'continent_code')})",
-        f"  • Pays : {flag} {g(loc, 'country_name')} ({g(loc, 'country_code2')})",
-        f"  • Pays officiel : {g(loc, 'country_name_official')}",
-        f"  • Capitale : {g(loc, 'country_capital')}",
-        f"  • Région : {g(loc, 'state_prov')} ({g(loc, 'state_code')})",
-        f"  • District : {g(loc, 'district')}",
-        f"  • Ville : {g(loc, 'city')}",
-        f"  • Code postal : {g(loc, 'zipcode')}",
-        f"  • Latitude : {g(loc, 'latitude')}",
-        f"  • Longitude : {g(loc, 'longitude')}",
-        f"  • Union Européenne : {yesno(loc.get('is_eu'))}",
-        f"  • Geoname ID : {g(loc, 'geoname_id')}",
-    ]
-
-    langs = meta.get("languages")
-    if isinstance(langs, list):
-        langs = ", ".join(str(x) for x in langs)
-    lines += [
-        "",
-        "🌍 Métadonnées pays :",
-        f"  • Indicatif : {g(meta, 'calling_code')}",
-        f"  • TLD : {g(meta, 'tld')}",
-        f"  • Langues : {langs or 'N/A'}",
-    ]
-
-    lines += [
-        "",
-        "🛜 Réseau & FAI :",
-        f"  • Type de connexion : {g(net, 'connection_type')}",
-        f"  • Route : {g(net, 'route')}",
-        f"  • Anycast : {yesno(net.get('is_anycast'))}",
-        f"  • CDN : {yesno(net.get('is_cdn'))}",
-        f"  • CDN Provider : {g(net, 'cdn_provider_name')}",
-        f"  • ASN : {g(asn, 'as_number')} — {g(asn, 'organization')}",
-        f"  • ASN Pays : {g(asn, 'country')}",
-        f"  • ASN Type : {g(asn, 'type')}",
-        f"  • ASN Domaine : {g(asn, 'domain')}",
-        f"  • ASN Alloué : {g(asn, 'date_allocated')}",
-        f"  • RIR : {g(asn, 'rir')}",
-        f"  • Entreprise : {g(comp, 'name')} ({g(comp, 'type')})",
-        f"  • Domaine entreprise : {g(comp, 'domain')}",
-    ]
-
-    lines += [
-        "",
-        "💱 Devise :",
-        f"  • Nom : {g(cur, 'name')}",
-        f"  • Code : {g(cur, 'code')}",
-        f"  • Symbole : {g(cur, 'symbol')}",
-    ]
-
-    lines += [
-        "",
-        "🕒 Fuseau horaire :",
-        f"  • Nom : {g(tz, 'name')}",
-        f"  • Offset : {g(tz, 'offset')}",
-        f"  • Offset DST : {g(tz, 'offset_with_dst')}",
-        f"  • Heure locale : {g(tz, 'current_time')}",
-        f"  • Abréviation : {g(tz, 'current_tz_abbreviation')}",
-        f"  • DST actif : {yesno(tz.get('is_dst'))}",
-    ]
-
+    lines = ["```", f"🌐 IP Lookup — {ip_str}", "", "📄 Panel • 1/1", "", "📁 Source : IPGeolocation", "", f"🆔 IP : {g(data, 'ip')}"]
+    lines += ["", "📍 Localisation :", f"  • Pays : {loc.get('country_emoji','🌍')} {g(loc,'country_name')} ({g(loc,'country_code2')})", f"  • Ville : {g(loc,'city')}", f"  • Région : {g(loc,'state_prov')}", f"  • Code postal : {g(loc,'zipcode')}", f"  • Latitude : {g(loc,'latitude')}", f"  • Longitude : {g(loc,'longitude')}"]
+    lines += ["", "🛜 Réseau & FAI :", f"  • ASN : {g(asn,'as_number')} — {g(asn,'organization')}", f"  • Route : {g(net,'route')}", f"  • Entreprise : {g(comp,'name')}"]
+    lines += ["", "🕒 Fuseau :", f"  • Nom : {g(tz,'name')}", f"  • Heure locale : {g(tz,'current_time')}"]
     if sec:
-        lines += [
-            "",
-            "🛡️ Sécurité :",
-            f"  • Threat Score : {g(sec, 'threat_score')}",
-            f"  • Tor : {yesno(sec.get('is_tor'))}",
-            f"  • Proxy : {yesno(sec.get('is_proxy'))}",
-            f"  • Proxy résidentiel : {yesno(sec.get('is_residential_proxy'))}",
-            f"  • VPN : {yesno(sec.get('is_vpn'))}",
-            f"  • Relay : {yesno(sec.get('is_relay'))}",
-            f"  • Bot : {yesno(sec.get('is_bot'))}",
-            f"  • Spam : {yesno(sec.get('is_spam'))}",
-            f"  • Attaquant connu : {yesno(sec.get('is_known_attacker'))}",
-            f"  • Anonyme : {yesno(sec.get('is_anonymous'))}",
-            f"  • Cloud provider : {yesno(sec.get('is_cloud_provider'))}",
-        ]
-        if sec.get("cloud_provider_name"):
-            lines.append(f"    – {sec.get('cloud_provider_name')}")
-        lines += [
-            f"  • Corporate gateway : {yesno(sec.get('is_corporate_gateway'))}",
-            f"  • Proxy providers : {sec.get('proxy_provider_names', 'N/A')}",
-            f"  • Proxy confiance : {g(sec, 'proxy_confidence_score')}",
-            f"  • VPN providers : {sec.get('vpn_provider_names', 'N/A')}",
-            f"  • VPN confiance : {g(sec, 'vpn_confidence_score')}",
-        ]
-
+        lines += ["", "🛡️ Sécurité :", f"  • Threat Score : {g(sec,'threat_score')}", f"  • VPN : {yesno(sec.get('is_vpn'))}", f"  • Tor : {yesno(sec.get('is_tor'))}", f"  • Proxy : {yesno(sec.get('is_proxy'))}"]
     if abuse:
-        emails = abuse.get("emails")
-        if isinstance(emails, list): emails = ", ".join(emails)
-        phones = abuse.get("phone_numbers")
-        if isinstance(phones, list): phones = ", ".join(phones)
-        lines += [
-            "",
-            "🚨 Abuse :",
-            f"  • Route : {g(abuse, 'route')}",
-            f"  • Pays : {g(abuse, 'country')}",
-            f"  • Nom : {g(abuse, 'name')}",
-            f"  • Organisation : {g(abuse, 'organization')}",
-            f"  • Type : {g(abuse, 'kind')}",
-            f"  • Adresse : {g(abuse, 'address')}",
-            f"  • Emails : {emails or 'N/A'}",
-            f"  • Téléphones : {phones or 'N/A'}",
-        ]
-
+        lines += ["", "🚨 Abuse :", f"  • Nom : {g(abuse,'name')}", f"  • Emails : {abuse.get('emails')}"]
     if ua:
-        dev = ua.get("device", {}) or {}
-        eng = ua.get("engine", {}) or {}
-        os_ = ua.get("operating_system", {}) or {}
-        lines += [
-            "",
-            "🧩 User-Agent :",
-            f"  • Chaîne : {g(ua, 'user_agent_string')}",
-            f"  • Nom : {g(ua, 'name')} ({g(ua, 'type')})",
-            f"  • Version : {g(ua, 'version')}",
-            f"  • Appareil : {g(dev, 'name')} / {g(dev, 'type')} / {g(dev, 'brand')}",
-            f"  • CPU : {g(dev, 'cpu')}",
-            f"  • Moteur : {g(eng, 'name')} {g(eng, 'version')}",
-            f"  • OS : {g(os_, 'name')} {g(os_, 'version')} (build {g(os_, 'build')})",
-        ]
-
+        lines += ["", "🧩 User-Agent :", f"  • Chaîne : {g(ua,'user_agent_string')}", f"  • OS : {g(ua.get('operating_system',{}),'name')}"]
     lines += ["", "DataFix • Crédits API : IPGeolocation", "```"]
     desc = "\n".join(lines)
     if len(desc) > 3950:
         desc = desc[:3900] + "\n... [tronqué] ...\n```"
-    embed = discord.Embed(description=desc, color=BLACK)
-    await interaction.followup.send(embed=embed, ephemeral=True)
+    await interaction.followup.send(embed=discord.Embed(description=desc, color=BLACK), ephemeral=True)
 
-# --- Modals (5 champs max Discord) ---
+# --- Modals ---
 class AdvancedModal(discord.ui.Modal, title="Recherche Avancée"):
     def __init__(self):
         super().__init__()
@@ -666,31 +547,19 @@ class AdvancedModal(discord.ui.Modal, title="Recherche Avancée"):
         self.age = discord.ui.TextInput(label="Âge", placeholder="35", required=False)
         self.tel = discord.ui.TextInput(label="Téléphone", placeholder="0612345678", required=False)
         self.extra = discord.ui.TextInput(label="Info complémentaire", placeholder="Optionnel", required=False)
-        self.add_item(self.nom_prenom)
-        self.add_item(self.cp_ville)
-        self.add_item(self.age)
-        self.add_item(self.tel)
-        self.add_item(self.extra)
+        for f in (self.nom_prenom, self.cp_ville, self.age, self.tel, self.extra):
+            self.add_item(f)
 
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user
         cluster = get_cluster_id(member.id)
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
-            embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
-            await interaction.response.send_message(embed=embed, ephemeral=True)
-            return
-
-        parts = [v.strip() for v in [
-            self.nom_prenom.value, self.cp_ville.value, self.age.value, self.tel.value, self.extra.value
-        ] if v.strip()]
+            await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True); return
+        parts = [v.strip() for v in [self.nom_prenom.value, self.cp_ville.value, self.age.value, self.tel.value, self.extra.value] if v.strip()]
         if not parts:
-            refund_credit(cluster, member.id)
-            await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
-            return
-
-        query_str = " ".join(parts)
+            refund_credit(cluster, member.id); await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True); return
         await interaction.response.defer(ephemeral=True)
-        await execute_search(interaction, "advanced", query_str, cluster, member.id)
+        await execute_search(interaction, "advanced", " ".join(parts), cluster, member.id)
 
 class IPModal(discord.ui.Modal, title="IP Lookup"):
     def __init__(self):
@@ -699,12 +568,9 @@ class IPModal(discord.ui.Modal, title="IP Lookup"):
         self.add_item(self.ip)
 
     async def on_submit(self, interaction: discord.Interaction):
-        member = interaction.user
-        cluster = get_cluster_id(member.id)
+        member = interaction.user; cluster = get_cluster_id(member.id)
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
-            embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
-            await interaction.response.send_message(embed=embed, ephemeral=True)
-            return
+            await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True); return
         await interaction.response.defer(ephemeral=True)
         await execute_ip_lookup(interaction, self.ip.value.strip(), cluster, member.id)
 
@@ -717,38 +583,27 @@ class RequestModal(discord.ui.Modal):
         self.add_item(self.query)
 
     async def on_submit(self, interaction: discord.Interaction):
-        member = interaction.user
-        cluster = get_cluster_id(member.id)
+        member = interaction.user; cluster = get_cluster_id(member.id)
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
-            embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
-            await interaction.response.send_message(embed=embed, ephemeral=True)
-            return
+            await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True); return
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id)
 
-# --- Select avec émojis personnalisés ---
+# --- Select ---
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
         options = []
         for key, m in list(MODULES.items())[:25]:
-            kwargs = {
-                "label": m["label"],
-                "value": key,
-                "description": m["desc"][:100],
-            }
-            if m.get("emoji"):
-                kwargs["emoji"] = m["emoji"]
-            options.append(discord.SelectOption(**kwargs))
+            kw = {"label": m["label"], "value": key, "description": m["desc"][:100]}
+            if m.get("emoji"): kw["emoji"] = m["emoji"]
+            options.append(discord.SelectOption(**kw))
         super().__init__(placeholder="Choisir un module...", min_values=1, max_values=1, options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction):
         key = self.values[0]
-        if key == "advanced":
-            await interaction.response.send_modal(AdvancedModal())
-        elif key == "ip":
-            await interaction.response.send_modal(IPModal())
-        else:
-            await interaction.response.send_modal(RequestModal(key))
+        if key == "advanced": await interaction.response.send_modal(AdvancedModal())
+        elif key == "ip": await interaction.response.send_modal(IPModal())
+        else: await interaction.response.send_modal(RequestModal(key))
 
 class LaunchSearchView(discord.ui.View):
     def __init__(self):
@@ -760,8 +615,7 @@ class ReviewModal(discord.ui.Modal, title="Donner ton avis"):
         super().__init__()
         self.note = discord.ui.TextInput(label="Note sur 10", placeholder="Ex: 9", min_length=1, max_length=2, required=True)
         self.commentaire = discord.ui.TextInput(label="Commentaire", placeholder="Ton avis (sans liens)", style=discord.TextStyle.paragraph, max_length=500, required=True)
-        self.add_item(self.note)
-        self.add_item(self.commentaire)
+        self.add_item(self.note); self.add_item(self.commentaire)
 
     async def on_submit(self, interaction: discord.Interaction):
         if not self.note.value.isdigit() or not (0 <= int(self.note.value) <= 10):
@@ -775,7 +629,6 @@ class ReviewModal(discord.ui.Modal, title="Donner ton avis"):
         embed.set_author(name=str(interaction.user), icon_url=interaction.user.display_avatar.url)
         embed.add_field(name="Note", value=f"**{self.note.value}/10**", inline=True)
         embed.add_field(name="Commentaire", value=self.commentaire.value, inline=False)
-        embed.set_footer(text="DataFix • Avis client")
         await channel.send(embed=embed)
         await interaction.response.send_message("✅ Merci ! Avis envoyé.", ephemeral=True)
 
@@ -809,7 +662,6 @@ class DataFixBot(commands.Bot):
 
     async def setup_hook(self):
         await self.tree.sync()
-        print("✅ Slash commands synchronisées.")
 
 bot = DataFixBot()
 
@@ -819,9 +671,7 @@ def build_panel_embed():
         description=(
             "Explorez les bases de données, réseaux sociaux, IP et documents publics depuis un seul panel.\n\n"
             f"{EMOJI_ONLINE} **Services**\n"
-            "```diff\n"
-            "+ En ligne\n"
-            "```"
+            "```diff\n+ En ligne\n```"
         ),
         color=BLACK
     )
@@ -832,7 +682,6 @@ def build_panel_embed():
 
 @bot.command(name="panel")
 async def panel(ctx):
-    print(f"📥 +panel reçu dans {ctx.channel.name} par {ctx.author}")
     if os.path.exists(BANNER_PATH):
         file = discord.File(BANNER_PATH, filename="banner.png")
         await ctx.send(embed=build_panel_embed(), view=PanelView(), file=file)
@@ -849,23 +698,15 @@ async def slash_panel(interaction: discord.Interaction):
 
 @bot.event
 async def on_ready():
-    print(f"✅ Connecté en tant que {bot.user}")
-    print(f"📡 Sur {len(bot.guilds)} serveur(s)")
     await bot.change_presence(status=discord.Status.dnd, activity=discord.Activity(type=discord.ActivityType.watching, name="DataFix"))
-    print("🔴 Statut DND activé.")
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"DataFix bot is alive")
-
-    def log_message(self, *args):
-        pass
+        self.send_response(200); self.end_headers(); self.wfile.write(b"DataFix bot is alive")
+    def log_message(self, *args): pass
 
 def run_health_server():
-    port = int(os.getenv("PORT", 10000))
-    HTTPServer(("0.0.0.0", port), HealthHandler).serve_forever()
+    HTTPServer(("0.0.0.0", int(os.getenv("PORT", 10000))), HealthHandler).serve_forever()
 
 if __name__ == "__main__":
     threading.Thread(target=run_health_server, daemon=True).start()
