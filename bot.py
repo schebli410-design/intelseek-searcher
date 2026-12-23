@@ -285,7 +285,7 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord (récupération récursive de tous les prevnames) ---
+# --- Format Discord : @ d'abord, puis display names, tout récupéré ---
 def format_discord_block(records, query, credits, total, index):
     rec = records[index]
     lines = [
@@ -297,19 +297,36 @@ def format_discord_block(records, query, credits, total, index):
         f"Source : {rec.get('dataset', 'Inconnu')}"
     ]
 
-    prevnames = []
+    at_names = []
+    display_names = []
+
+    def add_value(v):
+        if is_empty(v): return
+        if isinstance(v, list):
+            for x in v:
+                add_value(x)
+            return
+        if isinstance(v, dict):
+            for x in v.values():
+                add_value(x)
+            return
+        s = str(v).strip()
+        if not s or s.upper() in ("NONE", "NULL", "N/A"): return
+        if s.startswith("@"):
+            at_names.append(s)
+        else:
+            display_names.append(s)
 
     def collect(obj, depth=0):
-        if depth > 8:
-            return
+        if depth > 8: return
         if isinstance(obj, dict):
             for k, v in obj.items():
                 kl = str(k).lower()
-                if any(x in kl for x in ("prev", "old", "previous", "alias", "ancien", "pseudo", "username", "names", "history")):
-                    if isinstance(v, list):
-                        prevnames.extend(str(x).strip() for x in v if not is_empty(x))
-                    elif not is_empty(v):
-                        prevnames.append(str(v).strip())
+                if any(x in kl for x in (
+                    "prev", "old", "previous", "alias", "ancien",
+                    "history", "historic", "pseudo", "username", "names"
+                )):
+                    add_value(v)
                 if isinstance(v, (dict, list)):
                     collect(v, depth + 1)
         elif isinstance(obj, list):
@@ -318,13 +335,16 @@ def format_discord_block(records, query, credits, total, index):
                     collect(item, depth + 1)
 
     collect(rec.get("data", {}))
-    prevnames = list(dict.fromkeys(p for p in prevnames if p and not is_empty(p)))
 
-    if prevnames:
+    at_names = list(dict.fromkeys(at_names))
+    display_names = list(dict.fromkeys(display_names))
+    all_prev = at_names + display_names
+
+    if all_prev:
         lines.append("")
         lines.append("• Prevnames :")
-        max_len = max(len(p) for p in prevnames)
-        for p in prevnames:
+        max_len = max(len(p) for p in all_prev)
+        for p in all_prev:
             lines.append(f"  • {p.ljust(max_len)}")
     else:
         lines.append("")
