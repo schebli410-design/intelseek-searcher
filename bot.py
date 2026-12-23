@@ -39,7 +39,6 @@ DAILY_CREDITS = 5
 # --- Emojis personnalisés DataFix ---
 EMOJI_LOUPE = "<:loupe:1585351746912395284>"
 EMOJI_FICHIER = "<a:fichier:1585349923765882964>"
-EMOJI_TME = "<:tme:1585348756948390061>"
 EMOJI_DC = "<:dc:1585347783244775524>"
 EMOJI_SNAP = "<:snap:1585348786429894666>"
 EMOJI_TIKTOK = "<:tiktok:1585350739230859414>"
@@ -171,12 +170,11 @@ def detect_nom_prenom(text: str):
     if len(parts) == 2: return parts[0], parts[1]
     return parts[0], " ".join(parts[1:])
 
-# --- Modules ---
+# --- Modules (sans pseudo / tme) ---
 MODULES = {
     "advanced": {"label": "Recherche Avancée", "emoji": EMOJI_LOUPE, "desc": "Recherche multi-critères.", "example": "Formulaire"},
     "ip": {"label": "IP Lookup", "emoji": EMOJI_LOUPE, "desc": "Géolocalisation, FAI, sécurité d'une IP.", "example": "91.128.103.196"},
     "all": {"label": "Tout (All)", "emoji": EMOJI_FICHIER, "desc": "Toutes les bases en même temps.", "example": "nom, email, IP, pseudo"},
-    "pseudo": {"label": "Pseudo / Username", "emoji": EMOJI_TME, "desc": "Twitter, IG, Telegram…", "example": "@target_handle"},
     "discord": {"label": "Discord", "emoji": EMOJI_DC, "desc": "Anciens pseudos, historique, Roblox lié.", "example": "372116843129933824"},
     "discord-history": {"label": "Discord History", "emoji": EMOJI_REDIT, "desc": "Historique complet Discord.", "example": "372116843129933824"},
     "snapchat": {"label": "Snapchat", "emoji": EMOJI_SNAP, "desc": "Username et anciens usernames.", "example": "username"},
@@ -285,7 +283,7 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord : @ d'abord, puis display names, tout récupéré ---
+# --- Format Discord (prevnames : @ puis display names) ---
 def format_discord_block(records, query, credits, total, index):
     rec = records[index]
     lines = [
@@ -303,12 +301,10 @@ def format_discord_block(records, query, credits, total, index):
     def add_value(v):
         if is_empty(v): return
         if isinstance(v, list):
-            for x in v:
-                add_value(x)
+            for x in v: add_value(x)
             return
         if isinstance(v, dict):
-            for x in v.values():
-                add_value(x)
+            for x in v.values(): add_value(x)
             return
         s = str(v).strip()
         if not s or s.upper() in ("NONE", "NULL", "N/A"): return
