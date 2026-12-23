@@ -16,14 +16,14 @@ load_dotenv()
 # --- Config ---
 TOKEN = os.getenv("DISCORD_TOKEN")
 API_KEY = os.getenv("BREACHSCAN_KEY")
-IPGEO_API_KEY = os.getenv("IPGEO_API_KEY", "")  # à définir dans .env / Render
+IPGEO_API_KEY = os.getenv("IPGEO_API_KEY", "")
 BASE_URL = "https://breachscan.bio/api/public/v1"
 IPGEO_BASE = "https://api.ipgeolocation.io/v3/ipgeo"
 REVIEW_CHANNEL_ID = int(os.getenv("REVIEW_CHANNEL_ID", "1584429091455770774"))
 
 UNLIMITED_IDS = {
-    365865004429213697,
-    1570597577827549195,
+    int(os.getenv("UNLIMITED_ID_1", "365865004429213697")),
+    int(os.getenv("UNLIMITED_ID_2", "1570597577827549195")),
 }
 
 BLACK = discord.Color.from_rgb(0, 0, 0)
@@ -110,12 +110,11 @@ def refund_credit(identifier, user_id):
         db[key]["credits"] = db[key].get("credits", 0) + 1
         save_db(db)
 
-# --- Filtre anti-liens ---
 LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\S+)", re.IGNORECASE)
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
-# --- Modules ACTIFS (Recherche Avancée en premier, + IP Lookup) ---
+# --- Modules (Recherche Avancée en premier + IP Lookup) ---
 MODULES = {
     "advanced": {"label": "🔎 Recherche Avancée", "desc": "Recherche multi-critères (Nom, Prénom, CP, Ville, Âge, Téléphone).", "example": "Formulaire"},
     "ip": {"label": "🌐 IP Lookup", "desc": "Géolocalisation, ASN, réseau, sécurité et abus d'une adresse IP.", "example": "91.128.103.196"},
@@ -252,13 +251,11 @@ def extract_records(results):
         if not isinstance(d, dict):
             records.append({"dataset": ds, "data": d})
             continue
-
         sub_list = None
         if isinstance(d.get("results"), list):
             sub_list = d["results"]
         elif isinstance(d.get("result"), dict) and isinstance(d["result"].get("results"), list):
             sub_list = d["result"]["results"]
-
         if sub_list:
             for sub in sub_list:
                 if not isinstance(sub, dict):
@@ -326,7 +323,6 @@ class UniversalPaginator(discord.ui.View):
             "fallback_source", "filters_display_name",
             "result_criteria_display_name", "metadata"
         }
-
         priority_order = [
             "civilite", "nom", "prenom", "nom_prenom",
             "date_naissance", "naissance", "genre", "sexe", "situation",
@@ -337,7 +333,6 @@ class UniversalPaginator(discord.ui.View):
             "parent_civilite", "parent_nom", "parent_prenom",
             "parent_telephone", "parent_email", "parent_matricule",
         ]
-
         shown_keys = set()
         for key in priority_order:
             if key in flat and not is_empty(flat[key]):
@@ -426,7 +421,6 @@ class UniversalPaginator(discord.ui.View):
 async def execute_search(interaction: discord.Interaction, module_key: str, query_str: str, cluster_id: str, user_id: int):
     try:
         status, data = await api_request("/search", params={"type": module_key, "query": query_str, "limit": 100})
-
         if not data.get("success"):
             code = data.get("code", "")
             if code in ("TIMEOUT", "CLIENT_ERROR") or code.startswith("HTTP_50"):
@@ -448,7 +442,6 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
             return
 
         flat_records = extract_records(results)
-
         if not flat_records:
             refund_credit(cluster_id, user_id)
             embed = discord.Embed(title="❌ Aucun résultat exploitable", description="Les fiches renvoyées sont vides.", color=BLACK)
@@ -469,7 +462,7 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
         except Exception:
             pass
 
-# --- IP Lookup ---
+# --- IP Lookup max info ---
 async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, cluster_id: str, user_id: int):
     status, data = await ipgeo_request(ip_str)
     if status != 200 or "error" in data:
@@ -478,71 +471,169 @@ async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, clust
         await interaction.followup.send(embed=embed, ephemeral=True)
         return
 
-    loc = data.get("location", {})
-    asn = data.get("asn", {})
-    sec = data.get("security", {})
-    abuse = data.get("abuse", {})
-    tz = data.get("time_zone", {})
-    cur = data.get("currency", {})
-    net = data.get("network", {})
+    loc = data.get("location", {}) or {}
+    asn = data.get("asn", {}) or {}
+    sec = data.get("security", {}) or {}
+    abuse = data.get("abuse", {}) or {}
+    tz = data.get("time_zone", {}) or {}
+    cur = data.get("currency", {}) or {}
+    net = data.get("network", {}) or {}
+    comp = data.get("company", {}) or {}
+    meta = data.get("country_metadata", {}) or {}
+    ua = data.get("user_agent", {}) or {}
+
+    def g(d, *keys, default="N/A"):
+        for k in keys:
+            v = d.get(k)
+            if v not in (None, "", [], {}):
+                return v
+        return default
+
+    def yesno(v):
+        if isinstance(v, bool):
+            return "✅ Oui" if v else "❌ Non"
+        return str(v)
 
     flag = loc.get("country_emoji", "🌍")
-    lines = [
-        "```",
-        f"🌐 IP Lookup — {ip_str}",
+    lines = []
+    lines.append("```")
+    lines.append(f"🌐 IP Lookup — {ip_str}")
+    lines.append("")
+    lines.append("📄 Panel • 1/1")
+    lines.append("")
+    lines.append("📁 Source : IPGeolocation")
+    lines.append("")
+    lines.append(f"🆔 IP : {g(data, 'ip')}")
+    if data.get("hostname"):
+        lines.append("")
+        lines.append(f"🖥️ Hostname : {data.get('hostname')}")
+
+    lines += [
         "",
-        f"📄 Panel • 1/1",
-        "",
-        f"📁 Source : IPGeolocation",
-        "",
-        f"{flag} Pays : {loc.get('country_name', 'N/A')} ({loc.get('country_code2', 'N/A')})",
-        "",
-        f"🏙️ Ville : {loc.get('city', 'N/A')}",
-        "",
-        f"🗺️ Région : {loc.get('state_prov', 'N/A')}",
-        "",
-        f"📮 Code postal : {loc.get('zipcode', 'N/A')}",
-        "",
-        f"🌐 Continent : {loc.get('continent_name', 'N/A')}",
-        "",
-        f"📍 Latitude : {loc.get('latitude', 'N/A')}",
-        "",
-        f"📍 Longitude : {loc.get('longitude', 'N/A')}",
-        "",
-        f"🏢 FAI / ASN : {asn.get('organization', 'N/A')} ({asn.get('as_number', 'N/A')})",
-        "",
-        f"🛜 Réseau : {net.get('route', 'N/A')}",
-        "",
-        f"💱 Devise : {cur.get('name', 'N/A')} ({cur.get('symbol', '')})",
-        "",
-        f"🕒 Fuseau : {tz.get('name', 'N/A')}",
-        "",
-        f"⏰ Heure locale : {tz.get('current_time', 'N/A')}",
+        "📍 Localisation :",
+        f"  • Continent : {g(loc, 'continent_name')} ({g(loc, 'continent_code')})",
+        f"  • Pays : {flag} {g(loc, 'country_name')} ({g(loc, 'country_code2')})",
+        f"  • Pays officiel : {g(loc, 'country_name_official')}",
+        f"  • Capitale : {g(loc, 'country_capital')}",
+        f"  • Région : {g(loc, 'state_prov')} ({g(loc, 'state_code')})",
+        f"  • District : {g(loc, 'district')}",
+        f"  • Ville : {g(loc, 'city')}",
+        f"  • Code postal : {g(loc, 'zipcode')}",
+        f"  • Latitude : {g(loc, 'latitude')}",
+        f"  • Longitude : {g(loc, 'longitude')}",
+        f"  • Union Européenne : {yesno(loc.get('is_eu'))}",
+        f"  • Geoname ID : {g(loc, 'geoname_id')}",
     ]
+
+    langs = meta.get("languages")
+    if isinstance(langs, list):
+        langs = ", ".join(str(x) for x in langs)
+    lines += [
+        "",
+        "🌍 Métadonnées pays :",
+        f"  • Indicatif : {g(meta, 'calling_code')}",
+        f"  • TLD : {g(meta, 'tld')}",
+        f"  • Langues : {langs or 'N/A'}",
+    ]
+
+    lines += [
+        "",
+        "🛜 Réseau & FAI :",
+        f"  • Type de connexion : {g(net, 'connection_type')}",
+        f"  • Route : {g(net, 'route')}",
+        f"  • Anycast : {yesno(net.get('is_anycast'))}",
+        f"  • CDN : {yesno(net.get('is_cdn'))}",
+        f"  • CDN Provider : {g(net, 'cdn_provider_name')}",
+        f"  • ASN : {g(asn, 'as_number')} — {g(asn, 'organization')}",
+        f"  • ASN Pays : {g(asn, 'country')}",
+        f"  • ASN Type : {g(asn, 'type')}",
+        f"  • ASN Domaine : {g(asn, 'domain')}",
+        f"  • ASN Alloué : {g(asn, 'date_allocated')}",
+        f"  • RIR : {g(asn, 'rir')}",
+        f"  • Entreprise : {g(comp, 'name')} ({g(comp, 'type')})",
+        f"  • Domaine entreprise : {g(comp, 'domain')}",
+    ]
+
+    lines += [
+        "",
+        "💱 Devise :",
+        f"  • Nom : {g(cur, 'name')}",
+        f"  • Code : {g(cur, 'code')}",
+        f"  • Symbole : {g(cur, 'symbol')}",
+    ]
+
+    lines += [
+        "",
+        "🕒 Fuseau horaire :",
+        f"  • Nom : {g(tz, 'name')}",
+        f"  • Offset : {g(tz, 'offset')}",
+        f"  • Offset DST : {g(tz, 'offset_with_dst')}",
+        f"  • Heure locale : {g(tz, 'current_time')}",
+        f"  • Abréviation : {g(tz, 'current_tz_abbreviation')}",
+        f"  • DST actif : {yesno(tz.get('is_dst'))}",
+    ]
+
     if sec:
         lines += [
             "",
-            f"🛡️ Threat Score : {sec.get('threat_score', 'N/A')}",
-            "",
-            f"🔒 VPN : {sec.get('is_vpn', False)}",
-            "",
-            f"🧅 Tor : {sec.get('is_tor', False)}",
-            "",
-            f"🕵️ Proxy : {sec.get('is_proxy', False)}",
-            "",
-            f"🤖 Bot : {sec.get('is_bot', False)}",
+            "🛡️ Sécurité :",
+            f"  • Threat Score : {g(sec, 'threat_score')}",
+            f"  • Tor : {yesno(sec.get('is_tor'))}",
+            f"  • Proxy : {yesno(sec.get('is_proxy'))}",
+            f"  • Proxy résidentiel : {yesno(sec.get('is_residential_proxy'))}",
+            f"  • VPN : {yesno(sec.get('is_vpn'))}",
+            f"  • Relay : {yesno(sec.get('is_relay'))}",
+            f"  • Bot : {yesno(sec.get('is_bot'))}",
+            f"  • Spam : {yesno(sec.get('is_spam'))}",
+            f"  • Attaquant connu : {yesno(sec.get('is_known_attacker'))}",
+            f"  • Anonyme : {yesno(sec.get('is_anonymous'))}",
+            f"  • Cloud provider : {yesno(sec.get('is_cloud_provider'))}",
         ]
+        if sec.get("cloud_provider_name"):
+            lines.append(f"    – {sec.get('cloud_provider_name')}")
+        lines += [
+            f"  • Corporate gateway : {yesno(sec.get('is_corporate_gateway'))}",
+            f"  • Proxy providers : {sec.get('proxy_provider_names', 'N/A')}",
+            f"  • Proxy confiance : {g(sec, 'proxy_confidence_score')}",
+            f"  • VPN providers : {sec.get('vpn_provider_names', 'N/A')}",
+            f"  • VPN confiance : {g(sec, 'vpn_confidence_score')}",
+        ]
+
     if abuse:
-        emails = ", ".join(abuse.get("emails", [])) if isinstance(abuse.get("emails"), list) else abuse.get("emails", "")
+        emails = abuse.get("emails")
+        if isinstance(emails, list): emails = ", ".join(emails)
+        phones = abuse.get("phone_numbers")
+        if isinstance(phones, list): phones = ", ".join(phones)
         lines += [
             "",
-            f"📞 Abuse Tel : {abuse.get('phone_numbers', 'N/A')}",
-            "",
-            f"📧 Abuse Email : {emails or 'N/A'}",
+            "🚨 Abuse :",
+            f"  • Route : {g(abuse, 'route')}",
+            f"  • Pays : {g(abuse, 'country')}",
+            f"  • Nom : {g(abuse, 'name')}",
+            f"  • Organisation : {g(abuse, 'organization')}",
+            f"  • Type : {g(abuse, 'kind')}",
+            f"  • Adresse : {g(abuse, 'address')}",
+            f"  • Emails : {emails or 'N/A'}",
+            f"  • Téléphones : {phones or 'N/A'}",
         ]
-    lines += ["", "DataFix • Crédits API : IPGeolocation"]
-    lines.append("```")
 
+    if ua:
+        dev = ua.get("device", {}) or {}
+        eng = ua.get("engine", {}) or {}
+        os_ = ua.get("operating_system", {}) or {}
+        lines += [
+            "",
+            "🧩 User-Agent :",
+            f"  • Chaîne : {g(ua, 'user_agent_string')}",
+            f"  • Nom : {g(ua, 'name')} ({g(ua, 'type')})",
+            f"  • Version : {g(ua, 'version')}",
+            f"  • Appareil : {g(dev, 'name')} / {g(dev, 'type')} / {g(dev, 'brand')}",
+            f"  • CPU : {g(dev, 'cpu')}",
+            f"  • Moteur : {g(eng, 'name')} {g(eng, 'version')}",
+            f"  • OS : {g(os_, 'name')} {g(os_, 'version')} (build {g(os_, 'build')})",
+        ]
+
+    lines += ["", "DataFix • Crédits API : IPGeolocation", "```"]
     desc = "\n".join(lines)
     if len(desc) > 3950:
         desc = desc[:3900] + "\n... [tronqué] ...\n```"
@@ -624,7 +715,7 @@ class RequestModal(discord.ui.Modal):
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id)
 
-# --- Sélection directe du module depuis le panel ---
+# --- Menu déroulant direct (ouvre le modal immédiatement) ---
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
         options = [discord.SelectOption(label=m["label"], value=key, description=m["desc"][:100]) for key, m in list(MODULES.items())[:25]]
@@ -639,13 +730,11 @@ class ModuleSelect(discord.ui.Select):
         else:
             await interaction.response.send_modal(RequestModal(key))
 
-# --- Bouton Lancer une recherche ---
 class LaunchSearchView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=180)
         self.add_item(ModuleSelect())
 
-# --- Modal Avis ---
 class ReviewModal(discord.ui.Modal, title="📝 Donner ton avis"):
     def __init__(self):
         super().__init__()
@@ -668,7 +757,7 @@ class ReviewModal(discord.ui.Modal, title="📝 Donner ton avis"):
         await channel.send(embed=embed)
         await interaction.response.send_message("✅ Merci ! Avis envoyé.", ephemeral=True)
 
-# --- Panel VIP ---
+# --- Panel VIP (format 2ZE sans "VIP") ---
 class PanelView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
@@ -711,7 +800,7 @@ bot = DataFixBot()
 
 def build_panel_embed():
     embed = discord.Embed(
-        title="DataFix — Panel VIP 💎",
+        title="DataFix LOOKUP — Panel 💎",
         description="📌 **Utilisation du Panel**\n"
                     "Ce panel regroupe tous les modules de recherche DataFix :\n"
                     "🔎 **Recherche Avancée** : formulaire multi-critères (Nom, Prénom, CP, Ville, Âge, Téléphone).\n"
@@ -724,7 +813,7 @@ def build_panel_embed():
     embed.add_field(name="🟢 Services", value="```\n+ En ligne\n```", inline=False)
     if os.path.exists(BANNER_PATH):
         embed.set_image(url="attachment://banner.png")
-    embed.set_footer(text="DataFix • Panel VIP • #2k27")
+    embed.set_footer(text="DataFix • Panel • #2k27")
     return embed
 
 @bot.command(name="panel")
@@ -736,7 +825,7 @@ async def panel(ctx):
     else:
         await ctx.send(embed=build_panel_embed(), view=PanelView())
 
-@bot.tree.command(name="panel", description="Ouvrir le panel DataFix VIP")
+@bot.tree.command(name="panel", description="Ouvrir le panel DataFix")
 async def slash_panel(interaction: discord.Interaction):
     if os.path.exists(BANNER_PATH):
         file = discord.File(BANNER_PATH, filename="banner.png")
