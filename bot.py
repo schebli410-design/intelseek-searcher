@@ -34,6 +34,28 @@ IP_FILE = os.path.join(BASE_DIR, "ip_accounts.json")
 
 DAILY_CREDITS = 5
 
+# --- Emojis personnalisés ---
+EMOJI_LOUPE = "<:loupe:1585351746912395284>"
+EMOJI_FICHIER = "<a:fichier:1585349923765882964>"
+EMOJI_TME = "<:tme:1585348756948390061>"
+EMOJI_DC = "<:dc:1585347783244775524>"
+EMOJI_SNAP = "<:snap:1585348786429894666>"
+EMOJI_TIKTOK = "<:tiktok:1585350739230859414>"
+EMOJI_YOUTUBE = "<:youtube:1585350853718581399>"
+EMOJI_TWITCH = "<:twitch:1585350710659383296>"
+EMOJI_REDIT = "<:reedit:1585350939219591299>"
+EMOJI_GITHUB = "<:github:1585350781874213076>"
+EMOJI_FIVEM = "<:fivem:1585351000749768744>"
+EMOJI_ROBLOX = "<:roblox:1585350881333747742>"
+EMOJI_MINE = "<:mine:1585350968701358191>"
+EMOJI_XBOX = "<:xbox:1585350682024743112>"
+EMOJI_WEWE = "<a:wewe:1585360690611355658>"
+
+EMOJI_AVIS = "<:avis:1585351782345875507>"
+EMOJI_SEARCH = "<:loupe:1585351746912395284>"
+EMOJI_CREDIT = "<a:atls:1585361559717150981>"
+EMOJI_ONLINE = "<a:online:1585349333266595900>"
+
 # --- Stockage ---
 def load_json(path):
     if not os.path.exists(path):
@@ -114,29 +136,29 @@ LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
-# --- Modules ACTIFS ---
+# --- Modules avec émojis personnalisés ---
 MODULES = {
-    "advanced": {"label": "🔎 Recherche Avancée", "desc": "Recherche multi-critères.", "example": "Formulaire"},
-    "ip": {"label": "🌐 IP Lookup", "desc": "Géolocalisation, FAI, sécurité d'une IP.", "example": "91.128.103.196"},
-    "all": {"label": "Tout (All)", "desc": "Toutes les bases en même temps.", "example": "nom, email, IP, pseudo"},
-    "pseudo": {"label": "Pseudo / Username", "desc": "Twitter, IG, Telegram…", "example": "@target_handle"},
-    "discord": {"label": "Discord", "desc": "Anciens pseudos, historique, Roblox lié.", "example": "372116843129933824"},
-    "snapchat": {"label": "Snapchat", "desc": "Username et anciens usernames.", "example": "username"},
-    "tiktok": {"label": "TikTok", "desc": "Email ou téléphone.", "example": "email ou téléphone"},
-    "youtube": {"label": "YouTube", "desc": "Chaîne YouTube.", "example": "nom de chaîne"},
-    "twitch": {"label": "Twitch", "desc": "Pseudo Twitch.", "example": "twitchdev"},
-    "reddit": {"label": "Reddit", "desc": "Pseudo Reddit.", "example": "spez"},
-    "github": {"label": "GitHub", "desc": "Profil et emails GitHub.", "example": "torvalds"},
-    "fivem": {"label": "FiveM", "desc": "ID, License, Username & IP.", "example": "username, license ou ID"},
-    "roblox": {"label": "Roblox", "desc": "Profil Roblox et Discord lié.", "example": "builderman"},
-    "minecraft": {"label": "Minecraft", "desc": "Pseudo Minecraft.", "example": "Notch"},
-    "xbox": {"label": "Xbox", "desc": "Gamertag Xbox.", "example": "Gamertag"},
-    "medal": {"label": "Medal.tv", "desc": "Profil Medal.tv.", "example": "pseudo Medal"},
-    "vin": {"label": "VIN (Châssis)", "desc": "Numéro de châssis (17 car.).", "example": "WVWZZZ1JZXW000001"},
-    "siren": {"label": "SIREN", "desc": "Nom ou numéro SIREN.", "example": "Danone ou 552032534"},
-    "iban": {"label": "IBAN", "desc": "Banque et pays d'un IBAN.", "example": "FR76..."},
-    "bic": {"label": "BIC / SWIFT", "desc": "Code banque SWIFT.", "example": "BNPAFRPPXXX"},
-    "nir": {"label": "NIR", "desc": "Décodage numéro sécu.", "example": "1 85 05 78 006 084"},
+    "advanced": {"label": "Recherche Avancée", "emoji": EMOJI_LOUPE, "desc": "Recherche multi-critères.", "example": "Formulaire"},
+    "ip": {"label": "IP Lookup", "emoji": EMOJI_LOUPE, "desc": "Géolocalisation, FAI, sécurité d'une IP.", "example": "91.128.103.196"},
+    "all": {"label": "Tout (All)", "emoji": EMOJI_FICHIER, "desc": "Toutes les bases en même temps.", "example": "nom, email, IP, pseudo"},
+    "pseudo": {"label": "Pseudo / Username", "emoji": EMOJI_TME, "desc": "Twitter, IG, Telegram…", "example": "@target_handle"},
+    "discord": {"label": "Discord", "emoji": EMOJI_DC, "desc": "Anciens pseudos, historique, Roblox lié.", "example": "372116843129933824"},
+    "snapchat": {"label": "Snapchat", "emoji": EMOJI_SNAP, "desc": "Username et anciens usernames.", "example": "username"},
+    "tiktok": {"label": "TikTok", "emoji": EMOJI_TIKTOK, "desc": "Email ou téléphone.", "example": "email ou téléphone"},
+    "youtube": {"label": "YouTube", "emoji": EMOJI_YOUTUBE, "desc": "Chaîne YouTube.", "example": "nom de chaîne"},
+    "twitch": {"label": "Twitch", "emoji": EMOJI_TWITCH, "desc": "Pseudo Twitch.", "example": "twitchdev"},
+    "reddit": {"label": "Reddit", "emoji": EMOJI_REDIT, "desc": "Pseudo Reddit.", "example": "spez"},
+    "github": {"label": "GitHub", "emoji": EMOJI_GITHUB, "desc": "Profil et emails GitHub.", "example": "torvalds"},
+    "fivem": {"label": "FiveM", "emoji": EMOJI_FIVEM, "desc": "ID, License, Username & IP.", "example": "username, license ou ID"},
+    "roblox": {"label": "Roblox", "emoji": EMOJI_ROBLOX, "desc": "Profil Roblox et Discord lié.", "example": "builderman"},
+    "minecraft": {"label": "Minecraft", "emoji": EMOJI_MINE, "desc": "Pseudo Minecraft.", "example": "Notch"},
+    "xbox": {"label": "Xbox", "emoji": EMOJI_XBOX, "desc": "Gamertag Xbox.", "example": "Gamertag"},
+    "medal": {"label": "Medal.tv", "emoji": EMOJI_WEWE, "desc": "Profil Medal.tv.", "example": "pseudo Medal"},
+    "vin": {"label": "VIN (Châssis)", "emoji": EMOJI_FICHIER, "desc": "Numéro de châssis (17 car.).", "example": "WVWZZZ1JZXW000001"},
+    "siren": {"label": "SIREN", "emoji": EMOJI_FICHIER, "desc": "Nom ou numéro SIREN.", "example": "Danone ou 552032534"},
+    "iban": {"label": "IBAN", "emoji": EMOJI_FICHIER, "desc": "Banque et pays d'un IBAN.", "example": "FR76..."},
+    "bic": {"label": "BIC / SWIFT", "emoji": EMOJI_FICHIER, "desc": "Code banque SWIFT.", "example": "BNPAFRPPXXX"},
+    "nir": {"label": "NIR", "emoji": EMOJI_FICHIER, "desc": "Décodage numéro sécu.", "example": "1 85 05 78 006 084"},
 }
 
 async def api_request(endpoint, params=None):
@@ -306,9 +328,10 @@ class UniversalPaginator(discord.ui.View):
         data = rec.get("data", {})
         flat = flatten_dict(data)
 
+        emoji_mod = MODULES[self.module_key].get("emoji", "")
         lines = []
         lines.append("```")
-        lines.append(f"🕵️ {MODULES[self.module_key]['label']} — {self.query}")
+        lines.append(f"{emoji_mod} {MODULES[self.module_key]['label']} — {self.query}")
         lines.append("")
         lines.append(f"📄 Panel • {idx+1}/{len(self.records)}")
         lines.append("")
@@ -634,20 +657,20 @@ async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, clust
     embed = discord.Embed(description=desc, color=BLACK)
     await interaction.followup.send(embed=embed, ephemeral=True)
 
-# --- Modals (5 champs max pour Discord) ---
-class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
+# --- Modals (5 champs max Discord) ---
+class AdvancedModal(discord.ui.Modal, title="Recherche Avancée"):
     def __init__(self):
         super().__init__()
-        self.nom = discord.ui.TextInput(label="Nom", placeholder="Dupont", required=False)
-        self.prenom = discord.ui.TextInput(label="Prénom", placeholder="Jean", required=False)
+        self.nom_prenom = discord.ui.TextInput(label="Nom & Prénom", placeholder="Dupont Jean", required=False)
         self.cp_ville = discord.ui.TextInput(label="Code postal / Ville", placeholder="75012 PARIS", required=False)
         self.age = discord.ui.TextInput(label="Âge", placeholder="35", required=False)
         self.tel = discord.ui.TextInput(label="Téléphone", placeholder="0612345678", required=False)
-        self.add_item(self.nom)
-        self.add_item(self.prenom)
+        self.extra = discord.ui.TextInput(label="Info complémentaire", placeholder="Optionnel", required=False)
+        self.add_item(self.nom_prenom)
         self.add_item(self.cp_ville)
         self.add_item(self.age)
         self.add_item(self.tel)
+        self.add_item(self.extra)
 
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user
@@ -657,13 +680,9 @@ class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
 
-        parts = []
-        if self.nom.value.strip(): parts.append(self.nom.value.strip())
-        if self.prenom.value.strip(): parts.append(self.prenom.value.strip())
-        if self.cp_ville.value.strip(): parts.append(self.cp_ville.value.strip())
-        if self.age.value.strip(): parts.append(self.age.value.strip())
-        if self.tel.value.strip(): parts.append(self.tel.value.strip())
-
+        parts = [v.strip() for v in [
+            self.nom_prenom.value, self.cp_ville.value, self.age.value, self.tel.value, self.extra.value
+        ] if v.strip()]
         if not parts:
             refund_credit(cluster, member.id)
             await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
@@ -673,7 +692,7 @@ class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, "advanced", query_str, cluster, member.id)
 
-class IPModal(discord.ui.Modal, title="🌐 IP Lookup"):
+class IPModal(discord.ui.Modal, title="IP Lookup"):
     def __init__(self):
         super().__init__()
         self.ip = discord.ui.TextInput(label="Adresse IP", placeholder="91.128.103.196", required=True)
@@ -707,14 +726,20 @@ class RequestModal(discord.ui.Modal):
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id)
 
-# --- Select : ouvre DIRECTEMENT le modal ---
+# --- Select avec émojis personnalisés ---
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
-        options = [
-            discord.SelectOption(label=m["label"], value=key, description=m["desc"][:100])
-            for key, m in list(MODULES.items())[:25]
-        ]
-        super().__init__(placeholder="🔍 Choisir un module...", min_values=1, max_values=1, options=options, row=0)
+        options = []
+        for key, m in list(MODULES.items())[:25]:
+            kwargs = {
+                "label": m["label"],
+                "value": key,
+                "description": m["desc"][:100],
+            }
+            if m.get("emoji"):
+                kwargs["emoji"] = m["emoji"]
+            options.append(discord.SelectOption(**kwargs))
+        super().__init__(placeholder="Choisir un module...", min_values=1, max_values=1, options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction):
         key = self.values[0]
@@ -730,7 +755,7 @@ class LaunchSearchView(discord.ui.View):
         super().__init__(timeout=180)
         self.add_item(ModuleSelect())
 
-class ReviewModal(discord.ui.Modal, title="📝 Donner ton avis"):
+class ReviewModal(discord.ui.Modal, title="Donner ton avis"):
     def __init__(self):
         super().__init__()
         self.note = discord.ui.TextInput(label="Note sur 10", placeholder="Ex: 9", min_length=1, max_length=2, required=True)
@@ -758,11 +783,11 @@ class PanelView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="🔍 Lancer une recherche", style=discord.ButtonStyle.secondary, custom_id="panel_search", row=0)
+    @discord.ui.button(label="Lancer une recherche", emoji=EMOJI_SEARCH, style=discord.ButtonStyle.secondary, custom_id="panel_search", row=0)
     async def search_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_message("Choisis un module :", view=LaunchSearchView(), ephemeral=True)
 
-    @discord.ui.button(label="💳 Credits", style=discord.ButtonStyle.secondary, custom_id="panel_credits", row=0)
+    @discord.ui.button(label="Credits", emoji=EMOJI_CREDIT, style=discord.ButtonStyle.secondary, custom_id="panel_credits", row=0)
     async def credits_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         member = interaction.user
         if is_unlimited(member.id):
@@ -772,7 +797,7 @@ class PanelView(discord.ui.View):
             embed = discord.Embed(title="💳 Tes crédits", description=f"Il te reste {get_credits(cluster, member.id)} recherche(s) aujourd'hui.", color=BLACK)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @discord.ui.button(label="⭐ Avis", style=discord.ButtonStyle.secondary, custom_id="panel_review", row=0)
+    @discord.ui.button(label="Avis", emoji=EMOJI_AVIS, style=discord.ButtonStyle.secondary, custom_id="panel_review", row=0)
     async def review_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(ReviewModal())
 
@@ -790,8 +815,14 @@ bot = DataFixBot()
 
 def build_panel_embed():
     embed = discord.Embed(
-        title="DataFix LOOKUP — Panel",
-        description="🟢 **Services**\n```\n+ En ligne\n```",
+        title="DataFix — Panel",
+        description=(
+            "Explorez les bases de données, réseaux sociaux, IP et documents publics depuis un seul panel.\n\n"
+            f"{EMOJI_ONLINE} **Services**\n"
+            "```diff\n"
+            "+ En ligne\n"
+            "```"
+        ),
         color=BLACK
     )
     if os.path.exists(BANNER_PATH):
