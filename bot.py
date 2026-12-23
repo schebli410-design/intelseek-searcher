@@ -282,7 +282,7 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord : @ d'abord, puis display names ---
+# --- Format Discord : tous les pseudos / anciens noms trouvés ---
 def format_discord_block(records, query, credits, total, index):
     rec = records[index]
     lines = [
@@ -294,8 +294,7 @@ def format_discord_block(records, query, credits, total, index):
         f"Source : {rec.get('dataset', 'Inconnu')}"
     ]
 
-    at_names = []
-    display_names = []
+    found = []
 
     def add_value(v):
         if is_empty(v): return
@@ -307,10 +306,8 @@ def format_discord_block(records, query, credits, total, index):
             return
         s = str(v).strip()
         if not s or s.upper() in ("NONE", "NULL", "N/A"): return
-        if s.startswith("@"):
-            at_names.append(s)
-        else:
-            display_names.append(s)
+        if len(s) > 60: return
+        found.append(s)
 
     def collect(obj, depth=0):
         if depth > 8: return
@@ -319,7 +316,8 @@ def format_discord_block(records, query, credits, total, index):
                 kl = str(k).lower()
                 if any(x in kl for x in (
                     "prev", "old", "previous", "alias", "ancien",
-                    "history", "historic", "pseudo", "username", "names"
+                    "history", "historic", "pseudo", "username", "user_name",
+                    "display", "global", "nick", "name", "names", "tag"
                 )):
                     add_value(v)
                 if isinstance(v, (dict, list)):
@@ -331,19 +329,20 @@ def format_discord_block(records, query, credits, total, index):
 
     collect(rec.get("data", {}))
 
-    at_names = list(dict.fromkeys(at_names))
-    display_names = list(dict.fromkeys(display_names))
-    all_prev = at_names + display_names
+    found = list(dict.fromkeys(found))
+    at_names = [x for x in found if x.startswith("@")]
+    others = [x for x in found if not x.startswith("@")]
+    all_names = at_names + others
 
-    if all_prev:
+    if all_names:
         lines.append("")
-        lines.append("• Prevnames :")
-        max_len = max(len(p) for p in all_prev)
-        for p in all_prev:
+        lines.append("• Pseudos / noms trouvés :")
+        max_len = max(len(p) for p in all_names)
+        for p in all_names:
             lines.append(f"  • {p.ljust(max_len)}")
     else:
         lines.append("")
-        lines.append("• Aucun prevname trouvé.")
+        lines.append("• Aucun pseudo / nom trouvé.")
 
     lines += ["", f"DataFix • Total : {total} • Crédits API : {credits}", "```"]
     desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
