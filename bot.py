@@ -32,7 +32,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BANNER_PATH = os.path.join(BASE_DIR, "banner.png")
 DB_FILE = os.path.join(BASE_DIR, "credits_db.json")
 IP_FILE = os.path.join(BASE_DIR, "ip_accounts.json")
-REMINDER_FILE = os.path.join(BASE_DIR, "review_reminders.json")
+CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 
 DAILY_CREDITS = 5
 
@@ -75,16 +75,16 @@ def load_db(): return load_json(DB_FILE)
 def save_db(data): save_json(DB_FILE, data)
 def load_ip_map(): return load_json(IP_FILE)
 def save_ip_map(data): save_json(IP_FILE, data)
-def load_reminders(): return load_json(REMINDER_FILE)
-def save_reminders(data): save_json(REMINDER_FILE, data)
+def load_config(): return load_json(CONFIG_FILE)
+def save_config(data): save_json(CONFIG_FILE, data)
 
 def has_review_reminded_today(user_id):
-    return load_reminders().get(str(user_id)) == datetime.date.today().isoformat()
+    return load_config().get(f"reminded_{user_id}") == datetime.date.today().isoformat()
 
 def mark_review_reminded(user_id):
-    data = load_reminders()
-    data[str(user_id)] = datetime.date.today().isoformat()
-    save_reminders(data)
+    cfg = load_config()
+    cfg[f"reminded_{user_id}"] = datetime.date.today().isoformat()
+    save_config(cfg)
 
 def is_unlimited(user_id):
     return user_id in UNLIMITED_IDS
@@ -282,7 +282,7 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord : tous les pseudos / anciens noms trouvés ---
+# --- Format Discord : uniquement les vrais prevnames ---
 def format_discord_block(records, query, credits, total, index):
     rec = records[index]
     lines = [
@@ -294,20 +294,19 @@ def format_discord_block(records, query, credits, total, index):
         f"Source : {rec.get('dataset', 'Inconnu')}"
     ]
 
-    found = []
+    prevnames = []
 
-    def add_value(v):
+    def add_name(v):
         if is_empty(v): return
         if isinstance(v, list):
-            for x in v: add_value(x)
-            return
-        if isinstance(v, dict):
-            for x in v.values(): add_value(x)
+            for x in v: add_name(x)
             return
         s = str(v).strip()
         if not s or s.upper() in ("NONE", "NULL", "N/A"): return
-        if len(s) > 60: return
-        found.append(s)
+        if re.match(r"^\d{4}-\d{2}-\d{2}", s): return
+        if s in ("Custom Status", "medal", "fivem", "discord", "fivem_enrich"): return
+        if len(s) > 40: return
+        prevnames.append(s)
 
     def collect(obj, depth=0):
         if depth > 8: return
@@ -315,11 +314,11 @@ def format_discord_block(records, query, credits, total, index):
             for k, v in obj.items():
                 kl = str(k).lower()
                 if any(x in kl for x in (
-                    "prev", "old", "previous", "alias", "ancien",
-                    "history", "historic", "pseudo", "username", "user_name",
-                    "display", "global", "nick", "name", "names", "tag"
+                    "prevname", "prev_name", "old_username",
+                    "previous_username", "previous_names", "old_names",
+                    "aliases", "alias", "anciens_pseudos", "pseudos"
                 )):
-                    add_value(v)
+                    add_name(v)
                 if isinstance(v, (dict, list)):
                     collect(v, depth + 1)
         elif isinstance(obj, list):
@@ -329,20 +328,17 @@ def format_discord_block(records, query, credits, total, index):
 
     collect(rec.get("data", {}))
 
-    found = list(dict.fromkeys(found))
-    at_names = [x for x in found if x.startswith("@")]
-    others = [x for x in found if not x.startswith("@")]
-    all_names = at_names + others
+    prevnames = list(dict.fromkeys(prevnames))
 
-    if all_names:
+    if prevnames:
         lines.append("")
-        lines.append("• Pseudos / noms trouvés :")
-        max_len = max(len(p) for p in all_names)
-        for p in all_names:
+        lines.append("• Prevnames :")
+        max_len = max(len(p) for p in prevnames)
+        for p in prevnames:
             lines.append(f"  • {p.ljust(max_len)}")
     else:
         lines.append("")
-        lines.append("• Aucun pseudo / nom trouvé.")
+        lines.append("• Aucun prevname trouvé.")
 
     lines += ["", f"DataFix • Total : {total} • Crédits API : {credits}", "```"]
     desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
@@ -475,9 +471,12 @@ class UniversalPaginator(discord.ui.View):
 
 # --- Rappel avis MP 1 minute après 1ère recherche du jour ---
 async def schedule_review_reminder(user_id: int):
+    if not bot.is_ready():
+        return
     if has_review_reminded_today(user_id):
         return
     mark_review_reminded(user_id)
+
     async def _send():
         await asyncio.sleep(60)
         try:
