@@ -418,7 +418,7 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
         status, data = await api_request("/search", params={"type": module_key, "query": query_str, "limit": 100})
         if not data.get("success"):
             code = data.get("code", "")
-            if code in ("TIMEOUT", "CLIENT_ERROR") or code.startswith("HTTP_50"):
+            if code in ("TIMEOUT", "CLIENT_ERROR") or str(code).startswith("HTTP_50"):
                 refund_credit(cluster_id, user_id)
             err = str(data.get("error", "Erreur inconnue"))[:300]
             embed = discord.Embed(title="❌ Erreur API", description=f"Code : `{data.get('code')}`\nMessage : {err}", color=BLACK)
@@ -654,13 +654,62 @@ class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
             embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
-        parts = [v.strip() for v in [self.nom.value, self.prenom.value, self.cp.value, self.ville.value, self.age.value, self.tel.value] if v.strip()]
-        if not parts:
+
+        fields = {
+            "nom": self.nom.value.strip(),
+            "prenom": self.prenom.value.strip(),
+            "cp": self.cp.value.strip(),
+            "ville": self.ville.value.strip(),
+            "age": self.age.value.strip(),
+            "telephone": self.tel.value.strip(),
+        }
+        fields = {k: v for k, v in fields.items() if v}
+        if not fields:
             refund_credit(cluster, member.id)
             await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
             return
+
+        query_structured = " ".join(f"{k}={v}" for k, v in fields.items())
         await interaction.response.defer(ephemeral=True)
-        await execute_search(interaction, "advanced", " ".join(parts), cluster, member.id)
+
+        status, data = await api_request("/search", params={"type": "advanced", "query": query_structured, "limit": 100})
+
+        if not data.get("success") and data.get("code") in ("INVALID_QUERY", "INVALID_PARAMETER", "MODULE_UNAVAILABLE"):
+            simple_parts = [fields.get("nom", ""), fields.get("prenom", ""), fields.get("ville", "")]
+            query_simple = " ".join(p for p in simple_parts if p).strip()
+            if not query_simple:
+                query_simple = next(iter(fields.values()))
+            status, data = await api_request("/search", params={"type": "advanced", "query": query_simple, "limit": 100})
+
+        if not data.get("success"):
+            code = data.get("code", "")
+            if code in ("TIMEOUT", "CLIENT_ERROR") or str(code).startswith("HTTP_50"):
+                refund_credit(cluster, member.id)
+            err = str(data.get("error", "Erreur inconnue"))[:300]
+            embed = discord.Embed(title="❌ Erreur API", description=f"Code : `{data.get('code')}`\nMessage : {err}", color=BLACK)
+            await interaction.followup.send(embed=embed, ephemeral=True)
+            return
+
+        results = data.get("results", [])
+        total = data.get("total", 0)
+        credits = data.get("credits_left", "N/A")
+
+        if not results or total == 0:
+            refund_credit(cluster, member.id)
+            embed = discord.Embed(title="❌ Aucun résultat", description="Aucune fiche trouvée avec ces critères.", color=BLACK)
+            embed.set_footer(text=f"DataFix • Crédits API : {credits}")
+            await interaction.followup.send(embed=embed, ephemeral=True)
+            return
+
+        flat_records = extract_records(results)
+        if not flat_records:
+            refund_credit(cluster, member.id)
+            embed = discord.Embed(title="❌ Aucun résultat exploitable", description="Les fiches renvoyées sont vides.", color=BLACK)
+            await interaction.followup.send(embed=embed, ephemeral=True)
+            return
+
+        view = UniversalPaginator(flat_records, query_structured, credits, len(flat_records), "advanced")
+        await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
 
 class IPModal(discord.ui.Modal, title="🌐 IP Lookup"):
     def __init__(self):
