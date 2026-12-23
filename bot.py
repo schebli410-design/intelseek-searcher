@@ -285,7 +285,7 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord (détection large des prevnames) ---
+# --- Format Discord (récupération récursive de tous les prevnames) ---
 def format_discord_block(records, query, credits, total, index):
     rec = records[index]
     lines = [
@@ -298,27 +298,26 @@ def format_discord_block(records, query, credits, total, index):
     ]
 
     prevnames = []
-    prev_keywords = ("prev", "old", "previous", "alias", "ancien", "historic", "history", "pseudo", "username", "names")
 
-    def collect_prevnames(obj, depth=0):
-        if depth > 6:
+    def collect(obj, depth=0):
+        if depth > 8:
             return
         if isinstance(obj, dict):
             for k, v in obj.items():
                 kl = str(k).lower()
-                if any(kw in kl for kw in prev_keywords):
+                if any(x in kl for x in ("prev", "old", "previous", "alias", "ancien", "pseudo", "username", "names", "history")):
                     if isinstance(v, list):
                         prevnames.extend(str(x).strip() for x in v if not is_empty(x))
                     elif not is_empty(v):
                         prevnames.append(str(v).strip())
-                elif isinstance(v, (dict, list)):
-                    collect_prevnames(v, depth + 1)
+                if isinstance(v, (dict, list)):
+                    collect(v, depth + 1)
         elif isinstance(obj, list):
             for item in obj:
                 if isinstance(item, (dict, list)):
-                    collect_prevnames(item, depth + 1)
+                    collect(item, depth + 1)
 
-    collect_prevnames(rec.get("data", {}))
+    collect(rec.get("data", {}))
     prevnames = list(dict.fromkeys(p for p in prevnames if p and not is_empty(p)))
 
     if prevnames:
@@ -337,31 +336,30 @@ def format_discord_block(records, query, credits, total, index):
         desc = desc[:3900] + "\n... [tronqué] ...\n```"
     return discord.Embed(description=desc, color=BLACK)
 
-# --- Export .txt éphémère dans le salon ---
-async def export_results(interaction: discord.Interaction, records, query):
+# --- Export .txt de la fiche courante dans le salon (éphémère) ---
+async def export_results(interaction: discord.Interaction, records, query, current_index=0):
     await interaction.response.defer(ephemeral=True)
 
-    lines = []
-    for i, rec in enumerate(records):
-        lines.append(f"--- Résultat {i+1}/{len(records)} ---")
-        flat = flatten_dict(rec.get("data", {}))
-        for k, v in flat.items():
-            if is_empty(v): continue
-            label = k.replace("_", " ").capitalize()
-            if isinstance(v, list):
-                lines.append(f"[+] {label} :")
-                for item in v:
-                    lines.append(f"    - {item}")
-            else:
-                lines.append(f"[+] {label} : {v}")
-        lines.append("")
+    rec = records[current_index]
+    lines = [f"--- Résultat {current_index+1}/{len(records)} ---"]
+    flat = flatten_dict(rec.get("data", {}))
+
+    for k, v in flat.items():
+        if is_empty(v): continue
+        label = k.replace("_", " ").capitalize()
+        if isinstance(v, list):
+            lines.append(f"[+] {label} :")
+            for item in v:
+                lines.append(f"    - {item}")
+        else:
+            lines.append(f"[+] {label} : {v}")
 
     content = "\n".join(lines)
     buffer = io.BytesIO(content.encode("utf-8"))
     file = discord.File(buffer, filename=f"DataFix_{int(datetime.datetime.now().timestamp())}.txt")
 
     await interaction.followup.send(
-        content=f"📄 **Export DataFix** — Requête : `{query}`",
+        content=f"📄 **Export DataFix** — Requête : `{query}` — Fiche {current_index+1}/{len(records)}",
         file=file,
         ephemeral=True
     )
@@ -400,7 +398,7 @@ class DiscordHistoryPaginator(discord.ui.View):
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
     async def export(self, interaction):
-        await export_results(interaction, self.records, self.query)
+        await export_results(interaction, self.records, self.query, self.index)
 
 class UniversalPaginator(discord.ui.View):
     def __init__(self, records, query, credits, total, module_key):
@@ -459,7 +457,7 @@ class UniversalPaginator(discord.ui.View):
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
     async def export(self, interaction):
-        await export_results(interaction, self.records, self.query)
+        await export_results(interaction, self.records, self.query, self.index)
 
 # --- Rappel avis MP 1 minute après 1ère recherche du jour ---
 async def schedule_review_reminder(user_id: int):
@@ -610,7 +608,6 @@ class RequestModal(discord.ui.Modal):
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id)
 
-# --- Select : ouverture directe du formulaire ---
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
         options = []
