@@ -170,13 +170,12 @@ def detect_nom_prenom(text: str):
     if len(parts) == 2: return parts[0], parts[1]
     return parts[0], " ".join(parts[1:])
 
-# --- Modules (sans pseudo / tme) ---
+# --- Modules (sans pseudo, sans discord-history) ---
 MODULES = {
     "advanced": {"label": "Recherche Avancée", "emoji": EMOJI_LOUPE, "desc": "Recherche multi-critères.", "example": "Formulaire"},
     "ip": {"label": "IP Lookup", "emoji": EMOJI_LOUPE, "desc": "Géolocalisation, FAI, sécurité d'une IP.", "example": "91.128.103.196"},
     "all": {"label": "Tout (All)", "emoji": EMOJI_FICHIER, "desc": "Toutes les bases en même temps.", "example": "nom, email, IP, pseudo"},
     "discord": {"label": "Discord", "emoji": EMOJI_DC, "desc": "Anciens pseudos, historique, Roblox lié.", "example": "372116843129933824"},
-    "discord-history": {"label": "Discord History", "emoji": EMOJI_REDIT, "desc": "Historique complet Discord.", "example": "372116843129933824"},
     "snapchat": {"label": "Snapchat", "emoji": EMOJI_SNAP, "desc": "Username et anciens usernames.", "example": "username"},
     "tiktok": {"label": "TikTok", "emoji": EMOJI_TIKTOK, "desc": "Email ou téléphone.", "example": "email ou téléphone"},
     "youtube": {"label": "YouTube", "emoji": EMOJI_YOUTUBE, "desc": "Chaîne YouTube.", "example": "nom de chaîne"},
@@ -283,7 +282,7 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord (prevnames : @ puis display names) ---
+# --- Format Discord : @ d'abord, puis display names ---
 def format_discord_block(records, query, credits, total, index):
     rec = records[index]
     lines = [
@@ -494,11 +493,25 @@ async def schedule_review_reminder(user_id: int):
             pass
     asyncio.create_task(_send())
 
-# --- Recherche ---
+# --- Recherche (discord = discord + discord-history fusionnés) ---
 async def execute_search(interaction: discord.Interaction, module_key: str, query_str: str, cluster_id: str, user_id: int):
     try:
         await schedule_review_reminder(user_id)
-        status, data = await api_request("/search", params={"type": module_key, "query": query_str, "limit": 100})
+
+        if module_key == "discord":
+            status1, data1 = await api_request("/search", params={"type": "discord", "query": query_str, "limit": 100})
+            status2, data2 = await api_request("/search", params={"type": "discord-history", "query": query_str, "limit": 100})
+            results = []
+            if data1.get("success"):
+                results.extend(data1.get("results", []))
+            if data2.get("success"):
+                results.extend(data2.get("results", []))
+            total = len(results)
+            credits = data1.get("credits_left", data2.get("credits_left", "N/A"))
+            data = {"success": bool(results), "results": results, "total": total, "credits_left": credits}
+        else:
+            status, data = await api_request("/search", params={"type": module_key, "query": query_str, "limit": 100})
+
         code = str(data.get("code", ""))
 
         if not data.get("success"):
