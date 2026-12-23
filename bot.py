@@ -76,7 +76,6 @@ def load_db(): return load_json(DB_FILE)
 def save_db(data): save_json(DB_FILE, data)
 def load_ip_map(): return load_json(IP_FILE)
 def save_ip_map(data): save_json(IP_FILE, data)
-
 def load_reminders(): return load_json(REMINDER_FILE)
 def save_reminders(data): save_json(REMINDER_FILE, data)
 
@@ -286,37 +285,27 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord (prevnames alignés + historique bio/pp/badge) ---
+# --- Format Discord (uniquement prevnames alignés) ---
 def format_discord_block(records, query, credits, total, index):
     rec = records[index]
     flat = flatten_dict(rec.get("data", {}))
-    lines = ["```", f"Discord — {query}", "", f"Panel • {index+1}/{len(records)}", "", f"Source : {rec.get('dataset', 'Inconnu')}"]
+    lines = [
+        "```",
+        f"Discord — {query}",
+        "",
+        f"Panel • {index+1}/{len(records)}",
+        "",
+        f"Source : {rec.get('dataset', 'Inconnu')}"
+    ]
 
-    prevnames, avatars, bios, badges = [], [], [], []
-
+    prevnames = []
     for k, v in flat.items():
         kl = k.lower()
         if any(x in kl for x in ("prev", "old", "previous", "alias")):
-            if isinstance(v, list): prevnames.extend(str(x).strip() for x in v if not is_empty(x))
-            elif not is_empty(v): prevnames.append(str(v).strip())
-        elif "avatar" in kl:
-            if isinstance(v, list): avatars.extend(str(x).strip() for x in v if not is_empty(x))
-            elif not is_empty(v): avatars.append(str(v).strip())
-        elif "bio" in kl:
-            if isinstance(v, list): bios.extend(str(x).strip() for x in v if not is_empty(x))
-            elif not is_empty(v): bios.append(str(v).strip())
-        elif "badge" in kl:
-            if isinstance(v, list): badges.extend(str(x).strip() for x in v if not is_empty(x))
-            elif not is_empty(v): badges.append(str(v).strip())
-
-    for k, v in flat.items():
-        kl = k.lower()
-        if any(x in kl for x in ("prev", "old", "previous", "alias", "avatar", "bio", "badge")):
-            continue
-        if is_empty(v): continue
-        label = k.replace("_", " ").capitalize()
-        lines.append("")
-        lines.append(f"• {label} : {v}")
+            if isinstance(v, list):
+                prevnames.extend(str(x).strip() for x in v if not is_empty(x))
+            elif not is_empty(v):
+                prevnames.append(str(v).strip())
 
     if prevnames:
         lines.append("")
@@ -324,35 +313,20 @@ def format_discord_block(records, query, credits, total, index):
         max_len = max(len(p) for p in prevnames)
         for p in prevnames:
             lines.append(f"  • {p.ljust(max_len)}")
-
-    if avatars:
+    else:
         lines.append("")
-        lines.append("• Anciennes photos de profil :")
-        for av in avatars:
-            lines.append(f"  • {av}")
-
-    if bios:
-        lines.append("")
-        lines.append("• Anciennes bios :")
-        for i, b in enumerate(bios, 1):
-            lines.append(f"  • bio {i} : {b}")
-
-    if badges:
-        lines.append("")
-        lines.append("• Anciens badges :")
-        for b in badges:
-            lines.append(f"  • {b}")
+        lines.append("• Aucun prevname trouvé.")
 
     lines += ["", f"DataFix • Total : {total} • Crédits API : {credits}", "```"]
-    desc = "\n".join(lines)
-    desc = re.sub(r"<a?:\w+:\d+>", "", desc)
+    desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
     if len(desc) > 3950:
         desc = desc[:3900] + "\n... [tronqué] ...\n```"
     return discord.Embed(description=desc, color=BLACK)
 
-# --- Export helper ---
+# --- Export .txt dans le salon ---
 async def export_results(interaction: discord.Interaction, records, query):
     await interaction.response.defer(ephemeral=True)
+
     lines = []
     for i, rec in enumerate(records):
         lines.append(f"--- Résultat {i+1}/{len(records)} ---")
@@ -367,16 +341,13 @@ async def export_results(interaction: discord.Interaction, records, query):
             else:
                 lines.append(f"[+] {label} : {v}")
         lines.append("")
+
     content = "\n".join(lines)
     buffer = io.BytesIO(content.encode("utf-8"))
     file = discord.File(buffer, filename=f"DataFix_{int(datetime.datetime.now().timestamp())}.txt")
-    try:
-        await interaction.user.send(content=f"📄 Export DataFix — Requête : `{query}`", file=file)
-        await interaction.followup.send("✅ Fichier `.txt` envoyé en MP.", ephemeral=True)
-    except Exception:
-        buffer.seek(0)
-        file = discord.File(buffer, filename="DataFix_export.txt")
-        await interaction.followup.send("📄 Export (MP fermés) :", file=file, ephemeral=True)
+
+    await interaction.channel.send(content=f"📄 **Export DataFix** — Requête : `{query}`", file=file)
+    await interaction.followup.send("✅ Fichier `.txt` envoyé dans le salon.", ephemeral=True)
 
 # --- Paginators ---
 class DiscordHistoryPaginator(discord.ui.View):
@@ -473,7 +444,7 @@ class UniversalPaginator(discord.ui.View):
     async def export(self, interaction):
         await export_results(interaction, self.records, self.query)
 
-# --- Rappel d'avis 1 minute après 1ère recherche du jour ---
+# --- Rappel avis en MP 1 minute après 1ère recherche du jour ---
 async def schedule_review_reminder(user_id: int):
     if has_review_reminded_today(user_id):
         return
@@ -622,6 +593,7 @@ class RequestModal(discord.ui.Modal):
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id)
 
+# --- Select : ouverture directe du formulaire ---
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
         options = []
