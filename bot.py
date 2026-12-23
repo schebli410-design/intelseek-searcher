@@ -114,9 +114,11 @@ LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
+# --- Modules ACTIFS (Recherche Avancée + Email + IP en tête) ---
 MODULES = {
-    "advanced": {"label": "🔎 Recherche Avancée", "desc": "Recherche multi-critères (Nom, Prénom, CP, Ville, Âge, Téléphone).", "example": "Formulaire"},
-    "ip": {"label": "🌐 IP Lookup", "desc": "Géolocalisation, ASN, réseau, sécurité et abus d'une adresse IP.", "example": "91.128.103.196"},
+    "advanced": {"label": "🔎 Recherche Avancée", "desc": "Recherche multi-critères.", "example": "Formulaire"},
+    "email": {"label": "📧 Email", "desc": "Recherche par adresse email.", "example": "cible@exemple.com"},
+    "ip": {"label": "🌐 IP Lookup", "desc": "Géolocalisation, FAI, sécurité d'une IP.", "example": "91.128.103.196"},
     "all": {"label": "Tout (All)", "desc": "Toutes les bases en même temps.", "example": "nom, email, IP, pseudo"},
     "pseudo": {"label": "Pseudo / Username", "desc": "Twitter, IG, Telegram…", "example": "@target_handle"},
     "discord": {"label": "Discord", "desc": "Anciens pseudos, historique, Roblox lié.", "example": "372116843129933824"},
@@ -635,6 +637,7 @@ async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, clust
     embed = discord.Embed(description=desc, color=BLACK)
     await interaction.followup.send(embed=embed, ephemeral=True)
 
+# --- Modals ---
 class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
     def __init__(self):
         super().__init__()
@@ -649,10 +652,7 @@ class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
 
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user
-        ip = getattr(member, "ip", None)
-        register_ip(member.id, ip)
-        cluster = get_cluster_id(member.id, ip)
-
+        cluster = get_cluster_id(member.id)
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
             embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
             await interaction.response.send_message(embed=embed, ephemeral=True)
@@ -675,15 +675,11 @@ class IPModal(discord.ui.Modal, title="🌐 IP Lookup"):
 
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user
-        ip = getattr(member, "ip", None)
-        register_ip(member.id, ip)
-        cluster = get_cluster_id(member.id, ip)
-
+        cluster = get_cluster_id(member.id)
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
             embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
-
         await interaction.response.defer(ephemeral=True)
         await execute_ip_lookup(interaction, self.ip.value.strip(), cluster, member.id)
 
@@ -697,37 +693,15 @@ class RequestModal(discord.ui.Modal):
 
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user
-        ip = getattr(member, "ip", None)
-        register_ip(member.id, ip)
-        cluster = get_cluster_id(member.id, ip)
-
+        cluster = get_cluster_id(member.id)
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
             embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
-
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id)
 
-class OpenModalButton(discord.ui.View):
-    def __init__(self, module_key):
-        super().__init__(timeout=180)
-        self.module_key = module_key
-
-    @discord.ui.button(label="📝 Ouvrir le formulaire", style=discord.ButtonStyle.primary)
-    async def open_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
-        try:
-            if self.module_key == "advanced":
-                await interaction.response.send_modal(AdvancedModal())
-            elif self.module_key == "ip":
-                await interaction.response.send_modal(IPModal())
-            else:
-                await interaction.response.send_modal(RequestModal(self.module_key))
-        except Exception as e:
-            print(f"Erreur send_modal: {e}")
-            if not interaction.response.is_done():
-                await interaction.response.send_message("❌ Impossible d'ouvrir le formulaire.", ephemeral=True)
-
+# --- Select : ouvre DIRECTEMENT le modal ---
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
         options = [
@@ -737,16 +711,13 @@ class ModuleSelect(discord.ui.Select):
         super().__init__(placeholder="🔍 Choisir un module...", min_values=1, max_values=1, options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
         key = self.values[0]
-        m = MODULES[key]
-        embed = discord.Embed(
-            title=f"📂 {m['label']}",
-            description=f"{m['desc']}\n\nClique sur **Ouvrir le formulaire** ci-dessous.",
-            color=BLACK
-        )
-        embed.add_field(name="Format attendu", value=m["example"], inline=False)
-        await interaction.followup.send(embed=embed, view=OpenModalButton(key), ephemeral=True)
+        if key == "advanced":
+            await interaction.response.send_modal(AdvancedModal())
+        elif key == "ip":
+            await interaction.response.send_modal(IPModal())
+        else:
+            await interaction.response.send_modal(RequestModal(key))
 
 class LaunchSearchView(discord.ui.View):
     def __init__(self):
@@ -762,15 +733,12 @@ class ReviewModal(discord.ui.Modal, title="📝 Donner ton avis"):
 
     async def on_submit(self, interaction: discord.Interaction):
         if not self.note.value.isdigit() or not (0 <= int(self.note.value) <= 10):
-            await interaction.response.send_message("❌ Note entre 0 et 10.", ephemeral=True)
-            return
+            await interaction.response.send_message("❌ Note entre 0 et 10.", ephemeral=True); return
         if contains_forbidden_link(self.commentaire.value):
-            await interaction.response.send_message("❌ Liens interdits.", ephemeral=True)
-            return
+            await interaction.response.send_message("❌ Liens interdits.", ephemeral=True); return
         channel = interaction.client.get_channel(REVIEW_CHANNEL_ID)
         if not channel:
-            await interaction.response.send_message("❌ Salon avis introuvable.", ephemeral=True)
-            return
+            await interaction.response.send_message("❌ Salon avis introuvable.", ephemeral=True); return
         embed = discord.Embed(title="⭐ Nouvel Avis", color=BLACK)
         embed.set_author(name=str(interaction.user), icon_url=interaction.user.display_avatar.url)
         embed.add_field(name="Note", value=f"**{self.note.value}/10**", inline=True)
@@ -785,15 +753,7 @@ class PanelView(discord.ui.View):
 
     @discord.ui.button(label="🔍 Lancer une recherche", style=discord.ButtonStyle.secondary, custom_id="panel_search", row=0)
     async def search_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_message(
-            embed=discord.Embed(
-                title="🔍 Sélection du module",
-                description="Choisis un module dans le menu ci-dessous.",
-                color=BLACK
-            ),
-            view=LaunchSearchView(),
-            ephemeral=True
-        )
+        await interaction.response.send_message("Choisis un module :", view=LaunchSearchView(), ephemeral=True)
 
     @discord.ui.button(label="💳 Credits", style=discord.ButtonStyle.secondary, custom_id="panel_credits", row=0)
     async def credits_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -801,10 +761,8 @@ class PanelView(discord.ui.View):
         if is_unlimited(member.id):
             embed = discord.Embed(title="💳 Tes crédits", description="♾️ Recherches illimitées.", color=BLACK)
         else:
-            ip = getattr(member, "ip", None)
-            cluster = get_cluster_id(member.id, ip)
-            credits = get_credits(cluster, member.id)
-            embed = discord.Embed(title="💳 Tes crédits", description=f"Il te reste {credits} recherche(s) aujourd'hui.", color=BLACK)
+            cluster = get_cluster_id(member.id)
+            embed = discord.Embed(title="💳 Tes crédits", description=f"Il te reste {get_credits(cluster, member.id)} recherche(s) aujourd'hui.", color=BLACK)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @discord.ui.button(label="⭐ Avis", style=discord.ButtonStyle.secondary, custom_id="panel_review", row=0)
@@ -828,20 +786,12 @@ def build_panel_embed():
         title="DataFix LOOKUP — Panel",
         description=(
             "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
-            "📌 **MODULES**\n\n"
-            "🔎 **Recherche Avancée**\n"
-            "Nom • Prénom • CP • Ville • Âge • Téléphone\n\n"
-            "🌐 **IP Lookup**\n"
-            "Géolocalisation • FAI • Réseau • Sécurité\n\n"
-            "🕵️ **Sociaux & Discord**\n"
-            "Pseudos • Historique • Archives\n\n"
-            "📄 **Bases publiques**\n"
-            "Identité • Véhicules • Entreprises\n\n"
+            "🟢 **Services**\n\n"
+            "`+ En ligne`\n\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         ),
         color=BLACK
     )
-    embed.add_field(name="🟢 Services", value="`+ En ligne`", inline=False)
     if os.path.exists(BANNER_PATH):
         embed.set_image(url="attachment://banner.png")
     embed.set_footer(text="DataFix • Panel")
