@@ -716,12 +716,17 @@ class OpenModalButton(discord.ui.View):
 
     @discord.ui.button(label="📝 Ouvrir le formulaire", style=discord.ButtonStyle.primary)
     async def open_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.module_key == "advanced":
-            await interaction.response.send_modal(AdvancedModal())
-        elif self.module_key == "ip":
-            await interaction.response.send_modal(IPModal())
-        else:
-            await interaction.response.send_modal(RequestModal(self.module_key))
+        try:
+            if self.module_key == "advanced":
+                await interaction.response.send_modal(AdvancedModal())
+            elif self.module_key == "ip":
+                await interaction.response.send_modal(IPModal())
+            else:
+                await interaction.response.send_modal(RequestModal(self.module_key))
+        except Exception as e:
+            print(f"Erreur send_modal: {e}")
+            if not interaction.response.is_done():
+                await interaction.response.send_message("❌ Impossible d'ouvrir le formulaire.", ephemeral=True)
 
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
@@ -732,12 +737,12 @@ class ModuleSelect(discord.ui.Select):
         super().__init__(placeholder="🔍 Choisir un module...", min_values=1, max_values=1, options=options, row=0)
 
     async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         key = self.values[0]
         m = MODULES[key]
-        await interaction.response.defer(ephemeral=True)
         embed = discord.Embed(
             title=f"📂 {m['label']}",
-            description=f"{m['desc']}\n\nClique sur **Ouvrir le formulaire** pour lancer la requête.",
+            description=f"{m['desc']}\n\nClique sur **Ouvrir le formulaire** ci-dessous.",
             color=BLACK
         )
         embed.add_field(name="Format attendu", value=m["example"], inline=False)
@@ -780,12 +785,15 @@ class PanelView(discord.ui.View):
 
     @discord.ui.button(label="🔍 Lancer une recherche", style=discord.ButtonStyle.secondary, custom_id="panel_search", row=0)
     async def search_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        embed = discord.Embed(
-            title="🔍 Sélection du module",
-            description="Choisis un module dans le menu ci-dessous pour ouvrir directement son formulaire.",
-            color=BLACK
+        await interaction.response.send_message(
+            embed=discord.Embed(
+                title="🔍 Sélection du module",
+                description="Choisis un module dans le menu ci-dessous.",
+                color=BLACK
+            ),
+            view=LaunchSearchView(),
+            ephemeral=True
         )
-        await interaction.response.send_message(embed=embed, view=LaunchSearchView(), ephemeral=True)
 
     @discord.ui.button(label="💳 Credits", style=discord.ButtonStyle.secondary, custom_id="panel_credits", row=0)
     async def credits_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -819,19 +827,16 @@ def build_panel_embed():
     embed = discord.Embed(
         title="DataFix LOOKUP — Panel",
         description=(
-            "🔐 **Utilisation Responsable**\n"
-            "Vous êtes seuls responsables de vos actions sur cet outil.\n"
-            "Toute utilisation à des fins de doxxing ou harcèlement entraînera un **ban définitif** sans avertissement.\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
-            "📌 **Modules disponibles :**\n\n"
+            "📌 **MODULES**\n\n"
             "🔎 **Recherche Avancée**\n"
-            "Formulaire multi-critères (Nom, Prénom, CP, Ville, Âge, Téléphone).\n\n"
+            "Nom • Prénom • CP • Ville • Âge • Téléphone\n\n"
             "🌐 **IP Lookup**\n"
-            "Géolocalisation, FAI, réseau, sécurité et abus d'une IP.\n\n"
-            "🕵️ **Modules sociaux & Discord**\n"
-            "Pseudos, historiques, archives.\n\n"
-            "📄 **Documents & bases publiques**\n"
-            "Identité, véhicules, entreprises, etc.\n\n"
+            "Géolocalisation • FAI • Réseau • Sécurité\n\n"
+            "🕵️ **Sociaux & Discord**\n"
+            "Pseudos • Historique • Archives\n\n"
+            "📄 **Bases publiques**\n"
+            "Identité • Véhicules • Entreprises\n\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         ),
         color=BLACK
