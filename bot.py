@@ -114,16 +114,14 @@ LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
-# --- Modules ACTIFS (Recherche Avancée + Email + IP en tête) ---
+# --- Modules ACTIFS (sans email, snapchat2, minecraft2) ---
 MODULES = {
     "advanced": {"label": "🔎 Recherche Avancée", "desc": "Recherche multi-critères.", "example": "Formulaire"},
-    "email": {"label": "📧 Email", "desc": "Recherche par adresse email.", "example": "cible@exemple.com"},
     "ip": {"label": "🌐 IP Lookup", "desc": "Géolocalisation, FAI, sécurité d'une IP.", "example": "91.128.103.196"},
     "all": {"label": "Tout (All)", "desc": "Toutes les bases en même temps.", "example": "nom, email, IP, pseudo"},
     "pseudo": {"label": "Pseudo / Username", "desc": "Twitter, IG, Telegram…", "example": "@target_handle"},
     "discord": {"label": "Discord", "desc": "Anciens pseudos, historique, Roblox lié.", "example": "372116843129933824"},
     "snapchat": {"label": "Snapchat", "desc": "Username et anciens usernames.", "example": "username"},
-    "snapchat2": {"label": "Snapchat Profil", "desc": "Profil Snapchat.", "example": "pseudo Snapchat"},
     "tiktok": {"label": "TikTok", "desc": "Email ou téléphone.", "example": "email ou téléphone"},
     "youtube": {"label": "YouTube", "desc": "Chaîne YouTube.", "example": "nom de chaîne"},
     "twitch": {"label": "Twitch", "desc": "Pseudo Twitch.", "example": "twitchdev"},
@@ -132,7 +130,6 @@ MODULES = {
     "fivem": {"label": "FiveM", "desc": "ID, License, Username & IP.", "example": "username, license ou ID"},
     "roblox": {"label": "Roblox", "desc": "Profil Roblox et Discord lié.", "example": "builderman"},
     "minecraft": {"label": "Minecraft", "desc": "Pseudo Minecraft.", "example": "Notch"},
-    "minecraft2": {"label": "Minecraft Compte", "desc": "Compte Minecraft.", "example": "pseudo Minecraft"},
     "xbox": {"label": "Xbox", "desc": "Gamertag Xbox.", "example": "Gamertag"},
     "medal": {"label": "Medal.tv", "desc": "Profil Medal.tv.", "example": "pseudo Medal"},
     "vin": {"label": "VIN (Châssis)", "desc": "Numéro de châssis (17 car.).", "example": "WVWZZZ1JZXW000001"},
@@ -159,13 +156,13 @@ async def api_request(endpoint, params=None):
                     }
                 return resp.status, data
     except asyncio.TimeoutError:
-        return 408, {"success": False, "code": "TIMEOUT", "error": "L'API n'a pas répondu à temps. Réessaie plus tard."}
+        return 408, {"success": False, "code": "TIMEOUT", "error": "L'API n'a pas répondu à temps."}
     except Exception:
-        return 500, {"success": False, "code": "CLIENT_ERROR", "error": "Erreur réseau. Réessaie plus tard."}
+        return 500, {"success": False, "code": "CLIENT_ERROR", "error": "Erreur réseau."}
 
 async def ipgeo_request(ip: str):
     if not IPGEO_API_KEY:
-        return 500, {"error": "Clé API IPGeolocation manquante (IPGEO_API_KEY)."}
+        return 500, {"error": "Clé API IPGeolocation manquante."}
     params = {"apiKey": IPGEO_API_KEY, "ip": ip, "include": "*"}
     timeout = aiohttp.ClientTimeout(total=25)
     try:
@@ -177,7 +174,7 @@ async def ipgeo_request(ip: str):
                 except Exception:
                     return resp.status, {"error": "Réponse IPGeolocation invalide."}
     except Exception as e:
-        return 500, {"error": f"Erreur réseau IPGeolocation : {e}"}
+        return 500, {"error": f"Erreur IPGeolocation : {e}"}
 
 def flatten_dict(d, parent_key="", sep="_"):
     items = {}
@@ -657,13 +654,11 @@ class AdvancedModal(discord.ui.Modal, title="🔎 Recherche Avancée"):
             embed = discord.Embed(title="❌ Crédits épuisés", description="Tu as utilisé tes 5 recherches pour aujourd'hui.", color=BLACK)
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
-
         parts = [v.strip() for v in [self.nom.value, self.prenom.value, self.cp.value, self.ville.value, self.age.value, self.tel.value] if v.strip()]
         if not parts:
             refund_credit(cluster, member.id)
             await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
             return
-
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, "advanced", " ".join(parts), cluster, member.id)
 
@@ -784,12 +779,7 @@ bot = DataFixBot()
 def build_panel_embed():
     embed = discord.Embed(
         title="DataFix LOOKUP — Panel",
-        description=(
-            "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
-            "🟢 **Services**\n\n"
-            "`+ En ligne`\n\n"
-            "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        ),
+        description="🟢 **Services**\n```\n+ En ligne\n```",
         color=BLACK
     )
     if os.path.exists(BANNER_PATH):
