@@ -285,10 +285,9 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord (uniquement prevnames alignés) ---
+# --- Format Discord (détection large des prevnames) ---
 def format_discord_block(records, query, credits, total, index):
     rec = records[index]
-    flat = flatten_dict(rec.get("data", {}))
     lines = [
         "```",
         f"Discord — {query}",
@@ -299,13 +298,28 @@ def format_discord_block(records, query, credits, total, index):
     ]
 
     prevnames = []
-    for k, v in flat.items():
-        kl = k.lower()
-        if any(x in kl for x in ("prev", "old", "previous", "alias")):
-            if isinstance(v, list):
-                prevnames.extend(str(x).strip() for x in v if not is_empty(x))
-            elif not is_empty(v):
-                prevnames.append(str(v).strip())
+    prev_keywords = ("prev", "old", "previous", "alias", "ancien", "historic", "history", "pseudo", "username", "names")
+
+    def collect_prevnames(obj, depth=0):
+        if depth > 6:
+            return
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                kl = str(k).lower()
+                if any(kw in kl for kw in prev_keywords):
+                    if isinstance(v, list):
+                        prevnames.extend(str(x).strip() for x in v if not is_empty(x))
+                    elif not is_empty(v):
+                        prevnames.append(str(v).strip())
+                elif isinstance(v, (dict, list)):
+                    collect_prevnames(v, depth + 1)
+        elif isinstance(obj, list):
+            for item in obj:
+                if isinstance(item, (dict, list)):
+                    collect_prevnames(item, depth + 1)
+
+    collect_prevnames(rec.get("data", {}))
+    prevnames = list(dict.fromkeys(p for p in prevnames if p and not is_empty(p)))
 
     if prevnames:
         lines.append("")
@@ -323,7 +337,7 @@ def format_discord_block(records, query, credits, total, index):
         desc = desc[:3900] + "\n... [tronqué] ...\n```"
     return discord.Embed(description=desc, color=BLACK)
 
-# --- Export .txt dans le salon ---
+# --- Export .txt éphémère dans le salon ---
 async def export_results(interaction: discord.Interaction, records, query):
     await interaction.response.defer(ephemeral=True)
 
@@ -346,8 +360,11 @@ async def export_results(interaction: discord.Interaction, records, query):
     buffer = io.BytesIO(content.encode("utf-8"))
     file = discord.File(buffer, filename=f"DataFix_{int(datetime.datetime.now().timestamp())}.txt")
 
-    await interaction.channel.send(content=f"📄 **Export DataFix** — Requête : `{query}`", file=file)
-    await interaction.followup.send("✅ Fichier `.txt` envoyé dans le salon.", ephemeral=True)
+    await interaction.followup.send(
+        content=f"📄 **Export DataFix** — Requête : `{query}`",
+        file=file,
+        ephemeral=True
+    )
 
 # --- Paginators ---
 class DiscordHistoryPaginator(discord.ui.View):
@@ -444,7 +461,7 @@ class UniversalPaginator(discord.ui.View):
     async def export(self, interaction):
         await export_results(interaction, self.records, self.query)
 
-# --- Rappel avis en MP 1 minute après 1ère recherche du jour ---
+# --- Rappel avis MP 1 minute après 1ère recherche du jour ---
 async def schedule_review_reminder(user_id: int):
     if has_review_reminded_today(user_id):
         return
