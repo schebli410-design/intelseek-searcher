@@ -297,22 +297,70 @@ def extract_records(results):
 async def export_results(interaction: discord.Interaction, records, query, current_index=0):
     await interaction.response.defer(ephemeral=True)
     rec = records[current_index]
-    lines = [f"--- Résultat {current_index+1}/{len(records)} ---"]
-    flat = flatten_dict(rec.get("data", {}))
-    for k, v in flat.items():
-        if is_empty(v): continue
-        if URL_REGEX.search(str(v)): continue
-        label = k.replace("_", " ").capitalize()
-        if isinstance(v, list):
-            lines.append(f"[+] {label} :")
-            for item in v:
-                if URL_REGEX.search(str(item)): continue
-                lines.append(f"    - {item}")
-        else:
-            lines.append(f"[+] {label} : {v}")
+    raw = rec.get("data", {})
+    flat = flatten_dict(raw)
+
+    lines = [
+        f"--- Résultat {current_index+1}/{len(records)} ---",
+        f"Requête envoyée : {query}",
+        f"Source : {rec.get('dataset', 'Inconnu')}",
+        ""
+    ]
+
+    lines.append("─────────")
+    lines.append("requette:")
+    lines.append("─────────")
+
+    main_keys = [
+        "civilite", "prenom", "nom", "date_naissance", "naissance",
+        "situation", "genre", "sexe", "email", "mail", "telephone",
+        "tel", "phone", "adresse", "code_postal", "cp", "ville",
+        "matricule", "id"
+    ]
+
+    used = set()
+    for k in main_keys:
+        if k in flat and not is_empty(flat[k]):
+            val = flat[k]
+            label = k.replace("_", " ").capitalize()
+            if k in ("date_naissance", "naissance") and val:
+                age_str = ""
+                m = re.search(r"(\d{2})/(\d{2})/(\d{4})", str(val))
+                if m:
+                    day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                else:
+                    m = re.search(r"(\d{4})-(\d{2})-(\d{2})", str(val))
+                    if m:
+                        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                    else:
+                        year = month = day = None
+                if year:
+                    today = datetime.date.today()
+                    age = today.year - year - ((today.month, today.day) < (month, day))
+                    age_str = f" ({age} ans)"
+                lines.append(f"• Date naissance : {val}{age_str}")
+            else:
+                lines.append(f"• {label} : {val}")
+            used.add(k)
+
+    parent_keys = [k for k in flat if k.startswith("parent_") and not is_empty(flat[k])]
+    other_keys = [k for k in flat if k not in used and not k.startswith("parent_") and not is_empty(flat[k])]
+
+    if parent_keys or other_keys:
+        lines.append("─────────────────────────────")
+        lines.append("PARENTS")
+        lines.append("─────────────────────────────")
+        for k in parent_keys:
+            label = k.replace("parent_", "").replace("_", " ").lower()
+            lines.append(f"• Parent {label} : {flat[k]}")
+        for k in other_keys:
+            label = k.replace("_", " ").capitalize()
+            lines.append(f"• {label} : {flat[k]}")
+
     content = "\n".join(lines)
     buffer = io.BytesIO(content.encode("utf-8"))
     file = discord.File(buffer, filename=f"DataFix_{int(datetime.datetime.now().timestamp())}.txt")
+
     await interaction.followup.send(
         content=f"📄 **Export DataFix** — Requête : `{query}` — Fiche {current_index+1}/{len(records)}",
         file=file, ephemeral=True
@@ -398,14 +446,14 @@ class UniversalPaginator(discord.ui.View):
                     if k in ("date_naissance", "naissance") and val:
                         age_str = ""
                         m = re.search(r"(\d{2})/(\d{2})/(\d{4})", str(val))
-                        if not m:
+                        if m:
+                            day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                        else:
                             m = re.search(r"(\d{4})-(\d{2})-(\d{2})", str(val))
                             if m:
                                 year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
                             else:
                                 year = month = day = None
-                        else:
-                            day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
                         if year:
                             today = datetime.date.today()
                             age = today.year - year - ((today.month, today.day) < (month, day))
@@ -415,16 +463,16 @@ class UniversalPaginator(discord.ui.View):
                         add_line(label, val)
                     used.add(k)
 
-            parent_keys = [k for k in flat.keys() if k.startswith("parent_") and not is_empty(flat[k])]
-            other_keys = [k for k in flat.keys() if k not in used and not k.startswith("parent_") and not is_empty(flat[k])]
+            parent_keys = [k for k in flat if k.startswith("parent_") and not is_empty(flat[k])]
+            other_keys = [k for k in flat if k not in used and not k.startswith("parent_") and not is_empty(flat[k])]
 
             if parent_keys or other_keys:
                 lines.append("─────────────────────────────")
                 lines.append("PARENTS")
                 lines.append("─────────────────────────────")
                 for k in parent_keys:
-                    label = k.replace("parent_", "").replace("_", " ").capitalize()
-                    add_line(f"Parent {label.lower()}", flat[k])
+                    label = k.replace("parent_", "").replace("_", " ").lower()
+                    add_line(f"Parent {label}", flat[k])
                 for k in other_keys:
                     label = k.replace("_", " ").capitalize()
                     add_line(label, flat[k])
@@ -436,12 +484,10 @@ class UniversalPaginator(discord.ui.View):
                 lines.append("")
                 lines.append("─────────────────────────────")
                 if isinstance(v, list):
-                    if len(v) == 1:
-                        lines.append(f"• {label} : {v[0]}")
+                    if len(v) == 1: lines.append(f"• {label} : {v[0]}")
                     else:
                         lines.append(f"• {label} :")
-                        for item in v:
-                            lines.append(f"  • {item}")
+                        for item in v: lines.append(f"  • {item}")
                 else:
                     lines.append(f"• {label} : {v}")
 
