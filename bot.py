@@ -187,7 +187,7 @@ MODULES = {
     "advanced": {"label": "Recherche Avancée", "emoji": EMOJI_LOUPE, "desc": "Recherche multi-critères.", "example": "Formulaire"},
     "ip": {"label": "IP Lookup", "emoji": EMOJI_LOUPE, "desc": "Géolocalisation, FAI, sécurité d'une IP.", "example": "91.128.103.196"},
     "all": {"label": "Tout (All)", "emoji": EMOJI_FICHIER, "desc": "Toutes les bases en même temps.", "example": "nom, email, IP, pseudo"},
-    "discord": {"label": "Discord", "emoji": EMOJI_DC, "desc": "Anciens pseudos, historique, Roblox lié.", "example": "372116843129933824"},
+    "discord": {"label": "Discord", "emoji": EMOJI_DC, "desc": "Module temporairement indisponible.", "example": "Indisponible", "offline": True},
     "snapchat": {"label": "Snapchat", "emoji": EMOJI_SNAP, "desc": "Username et anciens usernames.", "example": "username"},
     "tiktok": {"label": "TikTok", "emoji": EMOJI_TIKTOK, "desc": "Email ou téléphone.", "example": "email ou téléphone"},
     "youtube": {"label": "YouTube", "emoji": EMOJI_YOUTUBE, "desc": "Chaîne YouTube.", "example": "nom de chaîne"},
@@ -367,79 +367,85 @@ class UniversalPaginator(discord.ui.View):
         lines.append(f"Panel • {idx+1}/{len(self.records)}")
         lines.append("")
         lines.append(f"Source : {rec.get('dataset', 'Inconnu')}")
-        lines.append("")
-        lines.append("─────────────────────────────")
 
         if self.module_key == "discord":
-            history_names = []
-            history_profiles = []
+            lines.append("─────────────────────────────")
+            lines.append("Module hors ligne.")
+            lines.append("─────────────────────────────")
+        elif self.module_key == "advanced":
+            flat = flatten_dict(raw)
 
-            def collect(obj):
-                if isinstance(obj, list):
-                    for item in obj: collect(item)
-                    return
-                if isinstance(obj, dict):
-                    champ = None
-                    valeur = None
-                    for k, v in obj.items():
-                        kl = str(k).lower()
-                        if kl in ("champ", "field", "key", "name"):
-                            champ = str(v).lower()
-                        elif kl in ("valeur", "value", "val", "data"):
-                            valeur = v
-                    if champ == "history_name" and valeur:
-                        history_names.append(str(valeur).strip())
-                    elif champ == "history_profilename" and valeur:
-                        history_profiles.append(str(valeur).strip())
-                    for v in obj.values():
-                        collect(v)
+            def add_line(label, value):
+                if is_empty(value): return
+                lines.append(f"• {label} : {value}")
 
-            collect(raw)
+            lines.append("─────────")
+            lines.append("requette:")
+            lines.append("─────────")
 
-            if history_names:
-                lines.append("")
-                lines.append("• Names :")
-                for n in dict.fromkeys(history_names):
-                    if not URL_REGEX.search(n):
-                        lines.append(f"  • @{n}")
-                lines.append("")
+            main_keys = [
+                "civilite", "prenom", "nom", "date_naissance", "naissance",
+                "situation", "genre", "sexe", "email", "mail", "telephone",
+                "tel", "phone", "adresse", "code_postal", "cp", "ville",
+                "matricule", "id"
+            ]
+
+            used = set()
+            for k in main_keys:
+                if k in flat and not is_empty(flat[k]):
+                    val = flat[k]
+                    label = k.replace("_", " ").capitalize()
+                    if k in ("date_naissance", "naissance") and val:
+                        age_str = ""
+                        m = re.search(r"(\d{2})/(\d{2})/(\d{4})", str(val))
+                        if not m:
+                            m = re.search(r"(\d{4})-(\d{2})-(\d{2})", str(val))
+                            if m:
+                                year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                            else:
+                                year = month = day = None
+                        else:
+                            day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                        if year:
+                            today = datetime.date.today()
+                            age = today.year - year - ((today.month, today.day) < (month, day))
+                            age_str = f" ({age} ans)"
+                        add_line("Date naissance", f"{val}{age_str}")
+                    else:
+                        add_line(label, val)
+                    used.add(k)
+
+            parent_keys = [k for k in flat.keys() if k.startswith("parent_") and not is_empty(flat[k])]
+            other_keys = [k for k in flat.keys() if k not in used and not k.startswith("parent_") and not is_empty(flat[k])]
+
+            if parent_keys or other_keys:
                 lines.append("─────────────────────────────")
-
-            if history_profiles:
-                lines.append("")
-                lines.append("• Profile names :")
-                for p in dict.fromkeys(history_profiles):
-                    if not URL_REGEX.search(p):
-                        lines.append(f"  • {p}")
-                lines.append("")
+                lines.append("PARENTS")
                 lines.append("─────────────────────────────")
-
-            if not history_names and not history_profiles:
-                lines.append("")
-                lines.append("• Aucun prevname trouvé.")
-                lines.append("")
-                lines.append("─────────────────────────────")
+                for k in parent_keys:
+                    label = k.replace("parent_", "").replace("_", " ").capitalize()
+                    add_line(f"Parent {label.lower()}", flat[k])
+                for k in other_keys:
+                    label = k.replace("_", " ").capitalize()
+                    add_line(label, flat[k])
         else:
             flat = flatten_dict(raw)
             for k, v in flat.items():
                 if is_empty(v): continue
-                if URL_REGEX.search(str(v)): continue
                 label = k.replace("_", " ").capitalize()
                 lines.append("")
                 lines.append("─────────────────────────────")
                 if isinstance(v, list):
-                    filtered = [item for item in v if not URL_REGEX.search(str(item))]
-                    if len(filtered) == 1:
-                        lines.append(f"• {label} : {filtered[0]}")
+                    if len(v) == 1:
+                        lines.append(f"• {label} : {v[0]}")
                     else:
                         lines.append(f"• {label} :")
-                        for item in filtered:
+                        for item in v:
                             lines.append(f"  • {item}")
                 else:
                     lines.append(f"• {label} : {v}")
 
         lines.append("")
-        lines.append("─────────────────────────────")
         lines.append("```")
 
         desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
@@ -491,6 +497,10 @@ async def schedule_review_reminder(user_id: int):
 
 async def execute_search(interaction: discord.Interaction, module_key: str, query_str: str, cluster_id: str, user_id: int, cost_credit=True):
     try:
+        if MODULES.get(module_key, {}).get("offline"):
+            await interaction.followup.send("🔴 Ce module est hors ligne.", ephemeral=True)
+            return
+
         if cost_credit:
             if not is_unlimited(user_id) and not use_credit(cluster_id, user_id):
                 await interaction.followup.send("❌ Crédits épuisés.", ephemeral=True); return
@@ -640,6 +650,15 @@ class ModuleSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         key = self.values[0]
+        mod = MODULES[key]
+        if mod.get("offline"):
+            embed = discord.Embed(
+                title="🔴 Module hors ligne",
+                description=f"Le module **{mod['label']}** est actuellement inutilisable.\nRéessaie plus tard.",
+                color=BLACK
+            )
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
         if key == "advanced": await interaction.response.send_modal(AdvancedModal())
         elif key == "ip": await interaction.response.send_modal(IPModal())
         else: await interaction.response.send_modal(RequestModal(key))
