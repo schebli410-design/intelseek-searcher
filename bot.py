@@ -282,56 +282,24 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord : lit Champ/Valeur (history_name, history_profilename) ---
-def format_discord_block(records, query, credits, total, index):
-    usernames = []
-    display_names = []
+# --- Extraction radicale des prevnames depuis le JSON brut ---
+def extract_prevnames_from_raw(obj, usernames, display_names):
+    if isinstance(obj, dict):
+        champ = str(obj.get("Champ") or obj.get("champ") or obj.get("field") or "").lower()
+        valeur = obj.get("Valeur") or obj.get("valeur") or obj.get("value")
+        if champ == "history_name" and valeur:
+            usernames.append(str(valeur).strip())
+        elif champ == "history_profilename" and valeur:
+            display_names.append(str(valeur).strip())
+        for v in obj.values():
+            extract_prevnames_from_raw(v, usernames, display_names)
+    elif isinstance(obj, list):
+        for item in obj:
+            extract_prevnames_from_raw(item, usernames, display_names)
 
-    def add_val(v):
-        if is_empty(v): return
-        if isinstance(v, list):
-            for x in v: add_val(x)
-            return
-        s = str(v).strip()
-        if s.upper() in ("NONE", "NULL", "N/A"): return
-        if s: usernames.append(s)
-
-    def add_display(v):
-        if is_empty(v): return
-        if isinstance(v, list):
-            for x in v: add_display(x)
-            return
-        s = str(v).strip()
-        if s.upper() in ("NONE", "NULL", "N/A"): return
-        if s: display_names.append(s)
-
-    def collect(obj):
-        if isinstance(obj, dict):
-            champ = str(obj.get("Champ") or obj.get("champ") or obj.get("field") or "").lower()
-            valeur = obj.get("Valeur") or obj.get("valeur") or obj.get("value")
-
-            if champ == "history_name":
-                add_val(valeur)
-            elif champ == "history_profilename":
-                add_display(valeur)
-
-            for k, v in obj.items():
-                kl = str(k).lower()
-                if kl == "history_name":
-                    add_val(v)
-                elif kl == "history_profilename":
-                    add_display(v)
-                if isinstance(v, (dict, list)):
-                    collect(v)
-        elif isinstance(obj, list):
-            for item in obj:
-                collect(item)
-
-    for rec in records:
-        collect(rec.get("data", {}))
-
-    usernames = list(dict.fromkeys(usernames))
-    display_names = list(dict.fromkeys(display_names))
+def format_discord_block(usernames, display_names, query, credits, total):
+    usernames = list(dict.fromkeys(u for u in usernames if u))
+    display_names = list(dict.fromkeys(d for d in display_names if d))
 
     at_names = [f"@{u}" if not u.startswith("@") else u for u in usernames]
     all_names = at_names + display_names
@@ -340,9 +308,9 @@ def format_discord_block(records, query, credits, total, index):
         "```",
         f"Discord — {query}",
         "",
-        f"Panel • {index+1}/{len(records)}",
+        "Panel • 1/1",
         "",
-        f"Source : {records[index].get('dataset', 'Inconnu')}"
+        "Source : None"
     ]
 
     if all_names:
@@ -389,41 +357,33 @@ async def export_results(interaction: discord.Interaction, records, query, curre
         ephemeral=True
     )
 
-# --- Paginators ---
+# --- Paginator Discord simplifié ---
 class DiscordHistoryPaginator(discord.ui.View):
-    def __init__(self, records, query, credits, total):
+    def __init__(self, usernames, display_names, query, credits, total):
         super().__init__(timeout=None)
-        self.records, self.query, self.credits, self.total = records, query, credits, total
-        self.index = 0
-        self.prev_btn = discord.ui.Button(label="◀ Précédent", style=discord.ButtonStyle.secondary)
+        self.usernames = usernames
+        self.display_names = display_names
+        self.query = query
+        self.credits = credits
+        self.total = total
         self.export_btn = discord.ui.Button(label="Exporter", style=discord.ButtonStyle.primary)
-        self.next_btn = discord.ui.Button(label="Suivant ▶", style=discord.ButtonStyle.secondary)
-        self.prev_btn.callback = self.prev
         self.export_btn.callback = self.export
-        self.next_btn.callback = self.next
-        self.add_item(self.prev_btn); self.add_item(self.export_btn); self.add_item(self.next_btn)
-        self.update_buttons()
+        self.add_item(self.export_btn)
 
-    def update_buttons(self):
-        self.prev_btn.disabled = self.index <= 0
-        self.next_btn.disabled = self.index >= len(self.records) - 1
-
-    def build_embed(self, idx=None):
-        if idx is None: idx = self.index
-        return format_discord_block(self.records, self.query, self.credits, self.total, idx)
-
-    async def prev(self, interaction):
-        if self.index > 0:
-            self.index -= 1; self.update_buttons()
-            await interaction.response.edit_message(embed=self.build_embed(), view=self)
-
-    async def next(self, interaction):
-        if self.index < len(self.records) - 1:
-            self.index += 1; self.update_buttons()
-            await interaction.response.edit_message(embed=self.build_embed(), view=self)
+    def build_embed(self):
+        return format_discord_block(self.usernames, self.display_names, self.query, self.credits, self.total)
 
     async def export(self, interaction):
-        await export_results(interaction, self.records, self.query, self.index)
+        await interaction.response.defer(ephemeral=True)
+        lines = [f"Discord — {self.query}", ""]
+        for u in self.usernames:
+            lines.append(f"history_name : {u}")
+        for d in self.display_names:
+            lines.append(f"history_profilename : {d}")
+        content = "\n".join(lines)
+        buffer = io.BytesIO(content.encode("utf-8"))
+        file = discord.File(buffer, filename="DataFix_prevnames.txt")
+        await interaction.followup.send("📄 Export :", file=file, ephemeral=True)
 
 class UniversalPaginator(discord.ui.View):
     def __init__(self, records, query, credits, total, module_key):
@@ -512,19 +472,21 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
         await schedule_review_reminder(user_id)
 
         if module_key == "discord":
-            status1, data1 = await api_request("/search", params={"type": "discord", "query": query_str, "limit": 100})
-            status2, data2 = await api_request("/search", params={"type": "discord-history", "query": query_str, "limit": 100})
-            results = []
-            if data1.get("success"):
-                results.extend(data1.get("results", []))
-            if data2.get("success"):
-                results.extend(data2.get("results", []))
-            total = len(results)
-            credits = data1.get("credits_left", data2.get("credits_left", "N/A"))
-            data = {"success": bool(results), "results": results, "total": total, "credits_left": credits}
-        else:
-            status, data = await api_request("/search", params={"type": module_key, "query": query_str, "limit": 100})
+            _, data1 = await api_request("/search", params={"type": "discord", "query": query_str, "limit": 100})
+            _, data2 = await api_request("/search", params={"type": "discord-history", "query": query_str, "limit": 100})
 
+            usernames, display_names = [], []
+            extract_prevnames_from_raw(data1, usernames, display_names)
+            extract_prevnames_from_raw(data2, usernames, display_names)
+
+            credits = data1.get("credits_left", data2.get("credits_left", "N/A"))
+            total = data1.get("total", 0) + data2.get("total", 0)
+
+            view = DiscordHistoryPaginator(usernames, display_names, query_str, credits, total)
+            await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
+            return
+
+        status, data = await api_request("/search", params={"type": module_key, "query": query_str, "limit": 100})
         code = str(data.get("code", ""))
 
         if not data.get("success"):
@@ -551,7 +513,7 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
             embed = discord.Embed(title="❌ Aucun résultat exploitable", description="Les fiches renvoyées sont vides.", color=BLACK)
             await interaction.followup.send(embed=embed, ephemeral=True); return
 
-        view = DiscordHistoryPaginator(flat_records, query_str, credits, len(flat_records)) if module_key == "discord" else UniversalPaginator(flat_records, query_str, credits, len(flat_records), module_key)
+        view = UniversalPaginator(flat_records, query_str, credits, len(flat_records), module_key)
         await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
 
     except Exception as e:
