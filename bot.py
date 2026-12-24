@@ -599,26 +599,56 @@ class AdvancedModal(discord.ui.Modal, title="Recherche Avancée"):
         self.cp_ville = discord.ui.TextInput(label="Code postal / Ville", placeholder="75012 PARIS", required=False)
         self.age = discord.ui.TextInput(label="Âge", placeholder="35", required=False)
         self.tel = discord.ui.TextInput(label="Téléphone", placeholder="0612345678", required=False)
-        self.extra = discord.ui.TextInput(label="Info complémentaire", placeholder="Optionnel", required=False)
-        for f in (self.nom_prenom, self.cp_ville, self.age, self.tel, self.extra): self.add_item(f)
+        self.adresse = discord.ui.TextInput(label="Adresse", placeholder="12 rue de la Paix", required=False)
+        for f in (self.nom_prenom, self.cp_ville, self.age, self.tel, self.adresse):
+            self.add_item(f)
 
     async def on_submit(self, interaction: discord.Interaction):
-        member = interaction.user; cluster = get_cluster_id(member.id)
+        member = interaction.user
+        cluster = get_cluster_id(member.id)
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
-            await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True); return
+            await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True)
+            return
 
         raw_name = self.nom_prenom.value.strip()
         if raw_name and not is_valid_name(raw_name):
             refund_credit(cluster, member.id)
-            embed = discord.Embed(title="❌ Nom / Prénom invalide", description="Uniquement des lettres, tirets ou apostrophes (min. 2 lettres, pas de chiffres).", color=BLACK)
-            await interaction.response.send_message(embed=embed, ephemeral=True); return
+            embed = discord.Embed(
+                title="❌ Nom / Prénom invalide",
+                description="Uniquement des lettres, tirets ou apostrophes (min. 2 lettres, pas de chiffres).",
+                color=BLACK
+            )
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return
+
+        # Gestion de l'âge : conversion en année de naissance
+        age_raw = self.age.value.strip()
+        age_param = ""
+        if age_raw:
+            m = re.search(r"\d+", age_raw)
+            if m:
+                age_val = int(m.group())
+                if 0 < age_val < 120:
+                    age_param = str(datetime.date.today().year - age_val)
+                else:
+                    refund_credit(cluster, member.id)
+                    await interaction.response.send_message("❌ Âge invalide (entre 1 et 120).", ephemeral=True)
+                    return
 
         nom, prenom = detect_nom_prenom(raw_name)
         nom_prenom_clean = " ".join(p for p in [nom, prenom] if p)
-        parts = [v.strip() for v in [nom_prenom_clean, self.cp_ville.value, self.age.value, self.tel.value, self.extra.value] if v.strip()]
+
+        parts = []
+        if nom_prenom_clean: parts.append(nom_prenom_clean)
+        if self.cp_ville.value.strip(): parts.append(self.cp_ville.value.strip())
+        if age_param: parts.append(age_param)
+        if self.tel.value.strip(): parts.append(self.tel.value.strip())
+        if self.adresse.value.strip(): parts.append(self.adresse.value.strip())
+
         if not parts:
             refund_credit(cluster, member.id)
-            await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True); return
+            await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True)
+            return
 
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, "advanced", " ".join(parts), cluster, member.id)
