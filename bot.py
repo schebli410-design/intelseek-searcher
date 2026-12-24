@@ -291,42 +291,9 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Extraction Discord : pseudo + nom affiché ---
-PREVNAME_USERNAME_KEYS = {"history_name", "history_username", "discordprofile_username", "old_username", "previous_username", "username"}
-PREVNAME_DISPLAY_KEYS = {"history_profilename", "history_displayname", "discordprofile_globalname", "old_profilename", "previous_profilename", "profilename", "global_name", "display_name"}
-
-def extract_prevnames_from_raw(obj, usernames, display_names):
-    if isinstance(obj, list):
-        for item in obj:
-            extract_prevnames_from_raw(item, usernames, display_names)
-        return
-    if isinstance(obj, dict):
-        champ = None
-        valeur = None
-        for k, v in obj.items():
-            kl = str(k).lower()
-            if kl in ("champ", "field", "key", "name"):
-                champ = str(v).lower()
-            elif kl in ("valeur", "value", "val", "data"):
-                valeur = v
-        if champ and valeur:
-            if champ in PREVNAME_USERNAME_KEYS:
-                if isinstance(valeur, list):
-                    usernames.extend(str(x).strip() for x in valeur if x)
-                else:
-                    usernames.append(str(valeur).strip())
-            elif champ in PREVNAME_DISPLAY_KEYS:
-                if isinstance(valeur, list):
-                    display_names.extend(str(x).strip() for x in valeur if x)
-                else:
-                    display_names.append(str(valeur).strip())
-        for v in obj.values():
-            extract_prevnames_from_raw(v, usernames, display_names)
-
 def format_discord_block(usernames, display_names, query, credits, total):
     usernames = list(dict.fromkeys(u for u in usernames if u))
     display_names = list(dict.fromkeys(d for d in display_names if d))
-
     at_names = [f"@{u}" if not u.startswith("@") else u for u in usernames]
     all_names = at_names + display_names
 
@@ -349,13 +316,12 @@ def format_discord_block(usernames, display_names, query, credits, total):
         lines.append("")
         lines.append("• Aucun pseudo / nom trouvé.")
 
-    lines += ["", f"DataFix • Total : {total} • Crédits API : {credits}", "```"]
+    lines += ["", "─────────────────────────────", "```"]
     desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
     if len(desc) > 3950:
         desc = desc[:3900] + "\n... [tronqué] ...\n```"
     return discord.Embed(description=desc, color=BLACK)
 
-# --- Export .txt ---
 async def export_results(interaction: discord.Interaction, records, query, current_index=0):
     await interaction.response.defer(ephemeral=True)
     rec = records[current_index]
@@ -377,7 +343,6 @@ async def export_results(interaction: discord.Interaction, records, query, curre
         file=file, ephemeral=True
     )
 
-# --- Modal modifier la recherche ---
 class EditSearchModal(discord.ui.Modal, title="Modifier la recherche"):
     def __init__(self, module_key, query_str, cluster_id, user_id):
         super().__init__()
@@ -391,7 +356,6 @@ class EditSearchModal(discord.ui.Modal, title="Modifier la recherche"):
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, self.module_key, self.new_query.value.strip(), self.cluster_id, self.user_id, cost_credit=False)
 
-# --- Paginators ---
 class DiscordHistoryPaginator(discord.ui.View):
     def __init__(self, usernames, display_names, query, credits, total, module_key, cluster_id, user_id):
         super().__init__(timeout=None)
@@ -408,8 +372,7 @@ class DiscordHistoryPaginator(discord.ui.View):
         self.edit_btn = discord.ui.Button(label="Modifier la recherche", style=discord.ButtonStyle.secondary)
         self.export_btn.callback = self.export
         self.edit_btn.callback = self.edit
-        self.add_item(self.export_btn)
-        self.add_item(self.edit_btn)
+        self.add_item(self.export_btn); self.add_item(self.edit_btn)
 
     def build_embed(self):
         return format_discord_block(self.usernames, self.display_names, self.query, self.credits, self.total)
@@ -460,19 +423,30 @@ class UniversalPaginator(discord.ui.View):
         rec = self.records[idx]
         flat = flatten_dict(rec.get("data", {}))
         platform = MODULES[self.module_key]["label"]
-        lines = ["```", f"{platform} — {self.query}", "", f"Panel • {idx+1}/{len(self.records)}", "", f"Source : {rec.get('dataset', 'Inconnu')}"]
+        lines = ["```"]
+        lines.append(f"{platform} — {self.query}")
+        lines.append("")
+        lines.append(f"Panel • {idx+1}/{len(self.records)}")
+        lines.append("")
+        lines.append(f"Source : {rec.get('dataset', 'Inconnu')}")
+        lines.append("")
+        lines.append("─────────────────────────────")
         for k, v in flat.items():
             if is_empty(v): continue
             label = k.replace("_", " ").capitalize()
+            lines.append("")
+            lines.append("─────────────────────────────")
             if isinstance(v, list):
-                lines.append("")
-                if len(v) == 1: lines.append(f"• {label} : {v[0]}")
+                if len(v) == 1:
+                    lines.append(f"• {label} : {v[0]}")
                 else:
                     lines.append(f"• {label} :")
                     for item in v: lines.append(f"  • {item}")
             else:
-                lines.append(""); lines.append(f"• {label} : {v}")
-        lines += ["", f"DataFix • Total : {self.total} • Crédits API : {self.credits}", "```"]
+                lines.append(f"• {label} : {v}")
+        lines.append("")
+        lines.append("─────────────────────────────")
+        lines.append("```")
         desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
         if len(desc) > 3950: desc = desc[:3900] + "\n... [tronqué] ...\n```"
         embed = discord.Embed(description=desc, color=BLACK)
@@ -499,7 +473,6 @@ class UniversalPaginator(discord.ui.View):
         self.edit_used = True
         await interaction.response.send_modal(EditSearchModal(self.module_key, self.query, self.cluster_id, self.user_id))
 
-# --- Rappel avis MP ---
 REMINDER_LOCK = asyncio.Lock()
 
 async def schedule_review_reminder(user_id: int):
@@ -521,7 +494,6 @@ async def schedule_review_reminder(user_id: int):
         except Exception: pass
     asyncio.create_task(_send())
 
-# --- Recherche ---
 async def execute_search(interaction: discord.Interaction, module_key: str, query_str: str, cluster_id: str, user_id: int, cost_credit=True):
     try:
         if cost_credit:
@@ -529,20 +501,21 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
                 await interaction.followup.send("❌ Crédits épuisés.", ephemeral=True); return
 
         if module_key == "discord":
-            discord_types = ["discord", "discord2"]
-            all_results = []
-            credits = "N/A"
-            total = 0
-            for t in discord_types:
-                _, d = await api_request("/search", params={"type": t, "query": query_str, "limit": 100})
-                if d.get("success"):
-                    all_results.extend(d.get("results", []))
-                    total += d.get("total", 0)
-                    if d.get("credits_left") is not None: credits = d.get("credits_left")
-            usernames, display_names = [], []
-            extract_prevnames_from_raw(all_results, usernames, display_names)
+            _, data = await api_request("/search", params={"type": "discord", "query": query_str, "limit": 100})
+            if not data.get("success"):
+                if cost_credit: refund_credit(cluster_id, user_id)
+                await interaction.followup.send("❌ Aucun résultat.", ephemeral=True)
+                return
+            results = data.get("results", [])
+            total = data.get("total", 0)
+            credits = data.get("credits_left", "N/A")
+            if not results or total == 0:
+                if cost_credit: refund_credit(cluster_id, user_id)
+                await interaction.followup.send("❌ Aucun résultat.", ephemeral=True)
+                return
+            flat_records = extract_records(results)
             await schedule_review_reminder(user_id)
-            view = DiscordHistoryPaginator(usernames, display_names, query_str, credits, total, module_key, cluster_id, user_id)
+            view = UniversalPaginator(flat_records, query_str, credits, len(flat_records), "discord", cluster_id, user_id)
             await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
             return
 
@@ -583,7 +556,6 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
             else: await interaction.response.send_message(embed=embed, ephemeral=True)
         except Exception: pass
 
-# --- IP Lookup ---
 async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, cluster_id: str, user_id: int):
     status, data = await ipgeo_request(ip_str)
     if status != 200 or "error" in data:
@@ -604,12 +576,11 @@ async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, clust
     if sec: lines += ["", "Sécurité :", f"  • Threat Score : {g(sec,'threat_score')}", f"  • VPN : {yesno(sec.get('is_vpn'))}", f"  • Tor : {yesno(sec.get('is_tor'))}", f"  • Proxy : {yesno(sec.get('is_proxy'))}"]
     if abuse: lines += ["", "Abuse :", f"  • Nom : {g(abuse,'name')}", f"  • Emails : {abuse.get('emails')}"]
     if ua: lines += ["", "User-Agent :", f"  • Chaîne : {g(ua,'user_agent_string')}", f"  • OS : {g(ua.get('operating_system',{}),'name')}"]
-    lines += ["", "DataFix • Crédits API : IPGeolocation", "```"]
+    lines += ["", "─────────────────────────────", "```"]
     desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
     if len(desc) > 3950: desc = desc[:3900] + "\n... [tronqué] ...\n```"
     await interaction.followup.send(embed=discord.Embed(description=desc, color=BLACK), ephemeral=True)
 
-# --- Modals ---
 class AdvancedModal(discord.ui.Modal, title="Recherche Avancée"):
     def __init__(self):
         super().__init__()
