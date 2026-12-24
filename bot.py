@@ -358,7 +358,7 @@ class UniversalPaginator(discord.ui.View):
         if idx is None: idx = self.index
         if idx in self._cache: return self._cache[idx]
         rec = self.records[idx]
-        flat = flatten_dict(rec.get("data", {}))
+        raw = rec.get("data", {})
         platform = MODULES[self.module_key]["label"]
 
         lines = ["```"]
@@ -373,23 +373,28 @@ class UniversalPaginator(discord.ui.View):
         if self.module_key == "discord":
             history_names = []
             history_profiles = []
-            other_fields = {}
 
-            for k, v in flat.items():
-                if is_empty(v): continue
-                kl = str(k).lower()
-                if "history_name" in kl:
-                    if isinstance(v, list):
-                        history_names.extend(str(x).strip() for x in v if not is_empty(x))
-                    else:
-                        history_names.append(str(v).strip())
-                elif "history_profilename" in kl:
-                    if isinstance(v, list):
-                        history_profiles.extend(str(x).strip() for x in v if not is_empty(x))
-                    else:
-                        history_profiles.append(str(v).strip())
-                else:
-                    other_fields[k] = v
+            def collect(obj):
+                if isinstance(obj, list):
+                    for item in obj: collect(item)
+                    return
+                if isinstance(obj, dict):
+                    champ = None
+                    valeur = None
+                    for k, v in obj.items():
+                        kl = str(k).lower()
+                        if kl in ("champ", "field", "key", "name"):
+                            champ = str(v).lower()
+                        elif kl in ("valeur", "value", "val", "data"):
+                            valeur = v
+                    if champ == "history_name" and valeur:
+                        history_names.append(str(valeur).strip())
+                    elif champ == "history_profilename" and valeur:
+                        history_profiles.append(str(valeur).strip())
+                    for v in obj.values():
+                        collect(v)
+
+            collect(raw)
 
             if history_names:
                 lines.append("")
@@ -409,22 +414,13 @@ class UniversalPaginator(discord.ui.View):
                 lines.append("")
                 lines.append("─────────────────────────────")
 
-            for k, v in other_fields.items():
-                if URL_REGEX.search(str(v)): continue
-                label = k.replace("_", " ").capitalize()
+            if not history_names and not history_profiles:
+                lines.append("")
+                lines.append("• Aucun prevname trouvé.")
                 lines.append("")
                 lines.append("─────────────────────────────")
-                if isinstance(v, list):
-                    filtered = [item for item in v if not URL_REGEX.search(str(item))]
-                    if len(filtered) == 1:
-                        lines.append(f"• {label} : {filtered[0]}")
-                    else:
-                        lines.append(f"• {label} :")
-                        for item in filtered:
-                            lines.append(f"  • {item}")
-                else:
-                    lines.append(f"• {label} : {v}")
         else:
+            flat = flatten_dict(raw)
             for k, v in flat.items():
                 if is_empty(v): continue
                 if URL_REGEX.search(str(v)): continue
