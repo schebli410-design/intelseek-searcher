@@ -282,7 +282,7 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord : uniquement les vrais prevnames ---
+# --- Format Discord : filtre intelligent (pseudos réels uniquement) ---
 def format_discord_block(records, query, credits, total, index):
     rec = records[index]
     lines = [
@@ -294,19 +294,41 @@ def format_discord_block(records, query, credits, total, index):
         f"Source : {rec.get('dataset', 'Inconnu')}"
     ]
 
-    prevnames = []
+    BLACKLIST = {
+        "custom status", "medal", "fivem", "discord", "fivem_enrich",
+        "hypesquad brilliance", "clan [room]",
+        "ancienneté du compte", "a terminé une quête",
+        "tu as obtenu le badge de profil orbs",
+        "join the room :) .gg/redroom", "killtheworld.oignon",
+        "room", "bf-x", "1", "2"
+    }
 
-    def add_name(v):
+    found = []
+
+    def add_value(v):
         if is_empty(v): return
         if isinstance(v, list):
-            for x in v: add_name(x)
+            for x in v: add_value(x)
             return
+        if isinstance(v, dict):
+            for x in v.values(): add_value(x)
+            return
+
         s = str(v).strip()
-        if not s or s.upper() in ("NONE", "NULL", "N/A"): return
+        if not s: return
+        low = s.lower()
+        if low in BLACKLIST: return
+
+        # Dates ISO
         if re.match(r"^\d{4}-\d{2}-\d{2}", s): return
-        if s in ("Custom Status", "medal", "fivem", "discord", "fivem_enrich"): return
-        if len(s) > 40: return
-        prevnames.append(s)
+        # Hash hexadécimal (32+)
+        if re.match(r"^[a-f0-9]{32,}$", low): return
+        # ID numérique long (15+)
+        if re.match(r"^\d{15,}$", s): return
+        # Trop long
+        if len(s) > 50: return
+
+        found.append(s)
 
     def collect(obj, depth=0):
         if depth > 8: return
@@ -314,11 +336,11 @@ def format_discord_block(records, query, credits, total, index):
             for k, v in obj.items():
                 kl = str(k).lower()
                 if any(x in kl for x in (
-                    "prevname", "prev_name", "old_username",
-                    "previous_username", "previous_names", "old_names",
-                    "aliases", "alias", "anciens_pseudos", "pseudos"
+                    "prev", "old", "previous", "alias", "ancien",
+                    "history", "historic", "pseudo", "username",
+                    "display", "global", "nick", "name", "names", "tag", "accounts"
                 )):
-                    add_name(v)
+                    add_value(v)
                 if isinstance(v, (dict, list)):
                     collect(v, depth + 1)
         elif isinstance(obj, list):
@@ -328,13 +350,16 @@ def format_discord_block(records, query, credits, total, index):
 
     collect(rec.get("data", {}))
 
-    prevnames = list(dict.fromkeys(prevnames))
+    found = list(dict.fromkeys(found))
+    at_names = [x for x in found if x.startswith("@")]
+    others = [x for x in found if not x.startswith("@")]
+    all_names = at_names + others
 
-    if prevnames:
+    if all_names:
         lines.append("")
         lines.append("• Prevnames :")
-        max_len = max(len(p) for p in prevnames)
-        for p in prevnames:
+        max_len = max(len(p) for p in all_names)
+        for p in all_names:
             lines.append(f"  • {p.ljust(max_len)}")
     else:
         lines.append("")
@@ -469,7 +494,7 @@ class UniversalPaginator(discord.ui.View):
     async def export(self, interaction):
         await export_results(interaction, self.records, self.query, self.index)
 
-# --- Rappel avis MP 1 minute après 1ère recherche du jour ---
+# --- Rappel avis MP ---
 async def schedule_review_reminder(user_id: int):
     if not bot.is_ready():
         return
@@ -491,7 +516,7 @@ async def schedule_review_reminder(user_id: int):
             pass
     asyncio.create_task(_send())
 
-# --- Recherche (discord = discord + discord-history fusionnés) ---
+# --- Recherche ---
 async def execute_search(interaction: discord.Interaction, module_key: str, query_str: str, cluster_id: str, user_id: int):
     try:
         await schedule_review_reminder(user_id)
