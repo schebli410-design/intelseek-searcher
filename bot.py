@@ -170,7 +170,7 @@ def detect_nom_prenom(text: str):
     if len(parts) == 2: return parts[0], parts[1]
     return parts[0], " ".join(parts[1:])
 
-# --- Modules (sans pseudo, sans discord-history) ---
+# --- Modules ---
 MODULES = {
     "advanced": {"label": "Recherche Avancée", "emoji": EMOJI_LOUPE, "desc": "Recherche multi-critères.", "example": "Formulaire"},
     "ip": {"label": "IP Lookup", "emoji": EMOJI_LOUPE, "desc": "Géolocalisation, FAI, sécurité d'une IP.", "example": "91.128.103.196"},
@@ -282,51 +282,68 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord : uniquement history_name et history_profilename ---
+# --- Format Discord : lit Champ/Valeur (history_name, history_profilename) ---
 def format_discord_block(records, query, credits, total, index):
-    rec = records[index]
+    usernames = []
+    display_names = []
+
+    def add_val(v):
+        if is_empty(v): return
+        if isinstance(v, list):
+            for x in v: add_val(x)
+            return
+        s = str(v).strip()
+        if s.upper() in ("NONE", "NULL", "N/A"): return
+        if s: usernames.append(s)
+
+    def add_display(v):
+        if is_empty(v): return
+        if isinstance(v, list):
+            for x in v: add_display(x)
+            return
+        s = str(v).strip()
+        if s.upper() in ("NONE", "NULL", "N/A"): return
+        if s: display_names.append(s)
+
+    def collect(obj):
+        if isinstance(obj, dict):
+            champ = str(obj.get("Champ") or obj.get("champ") or obj.get("field") or "").lower()
+            valeur = obj.get("Valeur") or obj.get("valeur") or obj.get("value")
+
+            if champ == "history_name":
+                add_val(valeur)
+            elif champ == "history_profilename":
+                add_display(valeur)
+
+            for k, v in obj.items():
+                kl = str(k).lower()
+                if kl == "history_name":
+                    add_val(v)
+                elif kl == "history_profilename":
+                    add_display(v)
+                if isinstance(v, (dict, list)):
+                    collect(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                collect(item)
+
+    for rec in records:
+        collect(rec.get("data", {}))
+
+    usernames = list(dict.fromkeys(usernames))
+    display_names = list(dict.fromkeys(display_names))
+
+    at_names = [f"@{u}" if not u.startswith("@") else u for u in usernames]
+    all_names = at_names + display_names
+
     lines = [
         "```",
         f"Discord — {query}",
         "",
         f"Panel • {index+1}/{len(records)}",
         "",
-        f"Source : {rec.get('dataset', 'Inconnu')}"
+        f"Source : {records[index].get('dataset', 'Inconnu')}"
     ]
-
-    usernames = []
-    display_names = []
-
-    def collect(obj, depth=0):
-        if depth > 8: return
-        if isinstance(obj, dict):
-            for k, v in obj.items():
-                kl = str(k).lower()
-                if kl == "history_name":
-                    if isinstance(v, list):
-                        usernames.extend(str(x).strip() for x in v if not is_empty(x))
-                    elif not is_empty(v):
-                        usernames.append(str(v).strip())
-                elif kl == "history_profilename":
-                    if isinstance(v, list):
-                        display_names.extend(str(x).strip() for x in v if not is_empty(x))
-                    elif not is_empty(v):
-                        display_names.append(str(v).strip())
-                if isinstance(v, (dict, list)):
-                    collect(v, depth + 1)
-        elif isinstance(obj, list):
-            for item in obj:
-                if isinstance(item, (dict, list)):
-                    collect(item, depth + 1)
-
-    collect(rec.get("data", {}))
-
-    usernames = list(dict.fromkeys(usernames))
-    display_names = list(dict.fromkeys(display_names))
-
-    at_names = [f"@{u}" if not u.startswith("@") else u for u in usernames]
-    others = display_names
-    all_names = at_names + others
 
     if all_names:
         lines.append("")
@@ -344,7 +361,7 @@ def format_discord_block(records, query, credits, total, index):
         desc = desc[:3900] + "\n... [tronqué] ...\n```"
     return discord.Embed(description=desc, color=BLACK)
 
-# --- Export .txt de la fiche courante dans le salon (éphémère) ---
+# --- Export .txt de la fiche courante ---
 async def export_results(interaction: discord.Interaction, records, query, current_index=0):
     await interaction.response.defer(ephemeral=True)
 
