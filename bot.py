@@ -282,22 +282,43 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Extraction brute des 4 champs Discord ---
+# --- Extraction des prevnames ---
+PREVNAME_USERNAME_KEYS = {
+    "history_name", "history_username", "discordprofile_username",
+    "old_username", "previous_username", "username"
+}
+PREVNAME_DISPLAY_KEYS = {
+    "history_profilename", "history_displayname", "discordprofile_globalname",
+    "old_profilename", "previous_profilename", "profilename", "global_name", "display_name"
+}
+
 def extract_prevnames_from_raw(obj, usernames, display_names):
-    if isinstance(obj, dict):
-        champ = str(obj.get("Champ") or obj.get("champ") or obj.get("field") or "").lower()
-        valeur = obj.get("Valeur") or obj.get("valeur") or obj.get("value")
-
-        if champ in ("history_name", "discordprofile_username") and valeur:
-            usernames.append(str(valeur).strip())
-        elif champ in ("history_profilename", "discordprofile_globalname") and valeur:
-            display_names.append(str(valeur).strip())
-
-        for v in obj.values():
-            extract_prevnames_from_raw(v, usernames, display_names)
-    elif isinstance(obj, list):
+    if isinstance(obj, list):
         for item in obj:
             extract_prevnames_from_raw(item, usernames, display_names)
+        return
+    if isinstance(obj, dict):
+        champ = None
+        valeur = None
+        for k, v in obj.items():
+            kl = str(k).lower()
+            if kl in ("champ", "field", "key", "name"):
+                champ = str(v).lower()
+            elif kl in ("valeur", "value", "val", "data"):
+                valeur = v
+        if champ and valeur:
+            if champ in PREVNAME_USERNAME_KEYS:
+                if isinstance(valeur, list):
+                    usernames.extend(str(x).strip() for x in valeur if x)
+                else:
+                    usernames.append(str(valeur).strip())
+            elif champ in PREVNAME_DISPLAY_KEYS:
+                if isinstance(valeur, list):
+                    display_names.extend(str(x).strip() for x in valeur if x)
+                else:
+                    display_names.append(str(valeur).strip())
+        for v in obj.values():
+            extract_prevnames_from_raw(v, usernames, display_names)
 
 def format_discord_block(usernames, display_names, query, credits, total):
     usernames = list(dict.fromkeys(u for u in usernames if u))
@@ -359,7 +380,7 @@ async def export_results(interaction: discord.Interaction, records, query, curre
         ephemeral=True
     )
 
-# --- Paginator Discord ---
+# --- Paginators ---
 class DiscordHistoryPaginator(discord.ui.View):
     def __init__(self, usernames, display_names, query, credits, total):
         super().__init__(timeout=None)
@@ -447,12 +468,18 @@ class UniversalPaginator(discord.ui.View):
         await export_results(interaction, self.records, self.query, self.index)
 
 # --- Rappel avis MP ---
+REMINDER_LOCK = asyncio.Lock()
+
 async def schedule_review_reminder(user_id: int):
     if not bot.is_ready():
         return
     if has_review_reminded_today(user_id):
         return
-    mark_review_reminded(user_id)
+
+    async with REMINDER_LOCK:
+        if has_review_reminded_today(user_id):
+            return
+        mark_review_reminded(user_id)
 
     async def _send():
         await asyncio.sleep(60)
@@ -471,19 +498,28 @@ async def schedule_review_reminder(user_id: int):
 # --- Recherche ---
 async def execute_search(interaction: discord.Interaction, module_key: str, query_str: str, cluster_id: str, user_id: int):
     try:
-        await schedule_review_reminder(user_id)
-
         if module_key == "discord":
-            _, data1 = await api_request("/search", params={"type": "discord", "query": query_str, "limit": 100})
-            _, data2 = await api_request("/search", params={"type": "discord-history", "query": query_str, "limit": 100})
+            discord_types = ["discord", "discord-history", "discord2"]
+            all_results = []
+            credits = "N/A"
+            total = 0
+
+            for t in discord_types:
+                _, d = await api_request("/search", params={"type": t, "query": query_str, "limit": 100})
+                if d.get("success"):
+                    all_results.extend(d.get("results", []))
+                    total += d.get("total", 0)
+                    if d.get("credits_left") is not None:
+                        credits = d.get("credits_left")
 
             usernames, display_names = [], []
-            extract_prevnames_from_raw(data1, usernames, display_names)
-            extract_prevnames_from_raw(data2, usernames, display_names)
+            extract_prevnames_from_raw(all_results, usernames, display_names)
+            if not usernames and not display_names:
+                for t in discord_types:
+                    _, d = await api_request("/search", params={"type": t, "query": query_str, "limit": 100})
+                    extract_prevnames_from_raw(d, usernames, display_names)
 
-            credits = data1.get("credits_left", data2.get("credits_left", "N/A"))
-            total = data1.get("total", 0) + data2.get("total", 0)
-
+            await schedule_review_reminder(user_id)
             view = DiscordHistoryPaginator(usernames, display_names, query_str, credits, total)
             await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
             return
@@ -515,6 +551,7 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
             embed = discord.Embed(title="❌ Aucun résultat exploitable", description="Les fiches renvoyées sont vides.", color=BLACK)
             await interaction.followup.send(embed=embed, ephemeral=True); return
 
+        await schedule_review_reminder(user_id)
         view = UniversalPaginator(flat_records, query_str, credits, len(flat_records), module_key)
         await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
 
