@@ -282,7 +282,42 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord : filtre intelligent (pseudos réels uniquement) ---
+# --- Format Discord : filtre strict des vrais prevnames ---
+PREVNAME_KEYS = {
+    "prevname", "prevnames", "prev_name", "prev_names",
+    "old_username", "old_usernames", "old_name", "old_names",
+    "previous_username", "previous_usernames", "previous_names",
+    "aliases", "alias", "anciens_pseudos", "pseudos",
+    "username", "username_history", "usernamehistory",
+    "global_name", "globalname", "display_name", "displayname",
+    "nickname", "nick"
+}
+
+BADGE_SUBSTR = (
+    "abonné depuis", "boosteur de serveur", "hypesquad",
+    "a terminé une quête", "tu as obtenu le badge",
+    "custom status", "serveur boost", "nitro", "premium",
+    "early supporter", "active developer", "verified bot",
+    "moderator", "discord staff", "partner"
+)
+
+def _is_fake_prevname(s: str) -> bool:
+    low = s.lower().strip()
+    if not low: return True
+    if re.match(r"^\d{4}-\d{2}-\d{2}", low): return True
+    if re.match(r"^\d{6,}$", low): return True
+    if re.match(r"^[a-f0-9]{24,}$", low): return True
+    if low.startswith(("/", ".", "http://", "https://", "www.")): return True
+    if low.endswith((".py", ".js", ".txt", ".json")): return True
+    if any(b in low for b in BADGE_SUBSTR): return True
+    if low in {"fivem", "fivem_enrich", "discord", "medal", "room", "bf-x", "1", "2", "3", "5", "7"}: return True
+    if any(x in s for x in ("・", "┃", "│", "・vocal", "vocal ", "ping4rank", "chat")):
+        if "vocal" in low or "ping" in low or "chat" in low: return True
+    if len(s) > 32 and len(s.split()) >= 4: return True
+    if len(s) > 50: return True
+    if not re.search(r"[A-Za-zÀ-ÿ0-9]", s): return True
+    return False
+
 def format_discord_block(records, query, credits, total, index):
     rec = records[index]
     lines = [
@@ -294,15 +329,6 @@ def format_discord_block(records, query, credits, total, index):
         f"Source : {rec.get('dataset', 'Inconnu')}"
     ]
 
-    BLACKLIST = {
-        "custom status", "medal", "fivem", "discord", "fivem_enrich",
-        "hypesquad brilliance", "clan [room]",
-        "ancienneté du compte", "a terminé une quête",
-        "tu as obtenu le badge de profil orbs",
-        "join the room :) .gg/redroom", "killtheworld.oignon",
-        "room", "bf-x", "1", "2"
-    }
-
     found = []
 
     def add_value(v):
@@ -313,21 +339,8 @@ def format_discord_block(records, query, credits, total, index):
         if isinstance(v, dict):
             for x in v.values(): add_value(x)
             return
-
         s = str(v).strip()
-        if not s: return
-        low = s.lower()
-        if low in BLACKLIST: return
-
-        # Dates ISO
-        if re.match(r"^\d{4}-\d{2}-\d{2}", s): return
-        # Hash hexadécimal (32+)
-        if re.match(r"^[a-f0-9]{32,}$", low): return
-        # ID numérique long (15+)
-        if re.match(r"^\d{15,}$", s): return
-        # Trop long
-        if len(s) > 50: return
-
+        if _is_fake_prevname(s): return
         found.append(s)
 
     def collect(obj, depth=0):
@@ -335,11 +348,7 @@ def format_discord_block(records, query, credits, total, index):
         if isinstance(obj, dict):
             for k, v in obj.items():
                 kl = str(k).lower()
-                if any(x in kl for x in (
-                    "prev", "old", "previous", "alias", "ancien",
-                    "history", "historic", "pseudo", "username",
-                    "display", "global", "nick", "name", "names", "tag", "accounts"
-                )):
+                if kl in PREVNAME_KEYS or kl.endswith("_username") or kl.endswith("_name") or "prev" in kl or "alias" in kl:
                     add_value(v)
                 if isinstance(v, (dict, list)):
                     collect(v, depth + 1)
