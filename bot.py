@@ -282,42 +282,7 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Format Discord : filtre strict des vrais prevnames ---
-PREVNAME_KEYS = {
-    "prevname", "prevnames", "prev_name", "prev_names",
-    "old_username", "old_usernames", "old_name", "old_names",
-    "previous_username", "previous_usernames", "previous_names",
-    "aliases", "alias", "anciens_pseudos", "pseudos",
-    "username", "username_history", "usernamehistory",
-    "global_name", "globalname", "display_name", "displayname",
-    "nickname", "nick"
-}
-
-BADGE_SUBSTR = (
-    "abonné depuis", "boosteur de serveur", "hypesquad",
-    "a terminé une quête", "tu as obtenu le badge",
-    "custom status", "serveur boost", "nitro", "premium",
-    "early supporter", "active developer", "verified bot",
-    "moderator", "discord staff", "partner"
-)
-
-def _is_fake_prevname(s: str) -> bool:
-    low = s.lower().strip()
-    if not low: return True
-    if re.match(r"^\d{4}-\d{2}-\d{2}", low): return True
-    if re.match(r"^\d{6,}$", low): return True
-    if re.match(r"^[a-f0-9]{24,}$", low): return True
-    if low.startswith(("/", ".", "http://", "https://", "www.")): return True
-    if low.endswith((".py", ".js", ".txt", ".json")): return True
-    if any(b in low for b in BADGE_SUBSTR): return True
-    if low in {"fivem", "fivem_enrich", "discord", "medal", "room", "bf-x", "1", "2", "3", "5", "7"}: return True
-    if any(x in s for x in ("・", "┃", "│", "・vocal", "vocal ", "ping4rank", "chat")):
-        if "vocal" in low or "ping" in low or "chat" in low: return True
-    if len(s) > 32 and len(s.split()) >= 4: return True
-    if len(s) > 50: return True
-    if not re.search(r"[A-Za-zÀ-ÿ0-9]", s): return True
-    return False
-
+# --- Format Discord : uniquement history_name et history_profilename ---
 def format_discord_block(records, query, credits, total, index):
     rec = records[index]
     lines = [
@@ -329,27 +294,24 @@ def format_discord_block(records, query, credits, total, index):
         f"Source : {rec.get('dataset', 'Inconnu')}"
     ]
 
-    found = []
-
-    def add_value(v):
-        if is_empty(v): return
-        if isinstance(v, list):
-            for x in v: add_value(x)
-            return
-        if isinstance(v, dict):
-            for x in v.values(): add_value(x)
-            return
-        s = str(v).strip()
-        if _is_fake_prevname(s): return
-        found.append(s)
+    usernames = []
+    display_names = []
 
     def collect(obj, depth=0):
         if depth > 8: return
         if isinstance(obj, dict):
             for k, v in obj.items():
                 kl = str(k).lower()
-                if kl in PREVNAME_KEYS or kl.endswith("_username") or kl.endswith("_name") or "prev" in kl or "alias" in kl:
-                    add_value(v)
+                if kl == "history_name":
+                    if isinstance(v, list):
+                        usernames.extend(str(x).strip() for x in v if not is_empty(x))
+                    elif not is_empty(v):
+                        usernames.append(str(v).strip())
+                elif kl == "history_profilename":
+                    if isinstance(v, list):
+                        display_names.extend(str(x).strip() for x in v if not is_empty(x))
+                    elif not is_empty(v):
+                        display_names.append(str(v).strip())
                 if isinstance(v, (dict, list)):
                     collect(v, depth + 1)
         elif isinstance(obj, list):
@@ -359,9 +321,11 @@ def format_discord_block(records, query, credits, total, index):
 
     collect(rec.get("data", {}))
 
-    found = list(dict.fromkeys(found))
-    at_names = [x for x in found if x.startswith("@")]
-    others = [x for x in found if not x.startswith("@")]
+    usernames = list(dict.fromkeys(usernames))
+    display_names = list(dict.fromkeys(display_names))
+
+    at_names = [f"@{u}" if not u.startswith("@") else u for u in usernames]
+    others = display_names
     all_names = at_names + others
 
     if all_names:
