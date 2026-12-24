@@ -282,15 +282,17 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Extraction radicale des prevnames depuis le JSON brut ---
+# --- Extraction brute des 4 champs Discord ---
 def extract_prevnames_from_raw(obj, usernames, display_names):
     if isinstance(obj, dict):
         champ = str(obj.get("Champ") or obj.get("champ") or obj.get("field") or "").lower()
         valeur = obj.get("Valeur") or obj.get("valeur") or obj.get("value")
-        if champ == "history_name" and valeur:
+
+        if champ in ("history_name", "discordprofile_username") and valeur:
             usernames.append(str(valeur).strip())
-        elif champ == "history_profilename" and valeur:
+        elif champ in ("history_profilename", "discordprofile_globalname") and valeur:
             display_names.append(str(valeur).strip())
+
         for v in obj.values():
             extract_prevnames_from_raw(v, usernames, display_names)
     elif isinstance(obj, list):
@@ -329,7 +331,7 @@ def format_discord_block(usernames, display_names, query, credits, total):
         desc = desc[:3900] + "\n... [tronqué] ...\n```"
     return discord.Embed(description=desc, color=BLACK)
 
-# --- Export .txt de la fiche courante ---
+# --- Export .txt ---
 async def export_results(interaction: discord.Interaction, records, query, current_index=0):
     await interaction.response.defer(ephemeral=True)
 
@@ -357,7 +359,7 @@ async def export_results(interaction: discord.Interaction, records, query, curre
         ephemeral=True
     )
 
-# --- Paginator Discord simplifié ---
+# --- Paginator Discord ---
 class DiscordHistoryPaginator(discord.ui.View):
     def __init__(self, usernames, display_names, query, credits, total):
         super().__init__(timeout=None)
@@ -377,9 +379,9 @@ class DiscordHistoryPaginator(discord.ui.View):
         await interaction.response.defer(ephemeral=True)
         lines = [f"Discord — {self.query}", ""]
         for u in self.usernames:
-            lines.append(f"history_name : {u}")
+            lines.append(f"@{u}")
         for d in self.display_names:
-            lines.append(f"history_profilename : {d}")
+            lines.append(f"{d}")
         content = "\n".join(lines)
         buffer = io.BytesIO(content.encode("utf-8"))
         file = discord.File(buffer, filename="DataFix_prevnames.txt")
