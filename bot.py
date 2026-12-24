@@ -360,6 +360,7 @@ class UniversalPaginator(discord.ui.View):
         rec = self.records[idx]
         flat = flatten_dict(rec.get("data", {}))
         platform = MODULES[self.module_key]["label"]
+
         lines = ["```"]
         lines.append(f"{platform} — {self.query}")
         lines.append("")
@@ -368,24 +369,83 @@ class UniversalPaginator(discord.ui.View):
         lines.append(f"Source : {rec.get('dataset', 'Inconnu')}")
         lines.append("")
         lines.append("─────────────────────────────")
-        for k, v in flat.items():
-            if is_empty(v): continue
-            if URL_REGEX.search(str(v)): continue
-            label = k.replace("_", " ").capitalize()
-            lines.append("")
-            lines.append("─────────────────────────────")
-            if isinstance(v, list):
-                filtered = [item for item in v if not URL_REGEX.search(str(item))]
-                if len(filtered) == 1:
-                    lines.append(f"• {label} : {filtered[0]}")
+
+        if self.module_key == "discord":
+            history_names = []
+            history_profiles = []
+            other_fields = {}
+
+            for k, v in flat.items():
+                if is_empty(v): continue
+                kl = str(k).lower()
+                if "history_name" in kl:
+                    if isinstance(v, list):
+                        history_names.extend(str(x).strip() for x in v if not is_empty(x))
+                    else:
+                        history_names.append(str(v).strip())
+                elif "history_profilename" in kl:
+                    if isinstance(v, list):
+                        history_profiles.extend(str(x).strip() for x in v if not is_empty(x))
+                    else:
+                        history_profiles.append(str(v).strip())
                 else:
-                    lines.append(f"• {label} :")
-                    for item in filtered: lines.append(f"  • {item}")
-            else:
-                lines.append(f"• {label} : {v}")
+                    other_fields[k] = v
+
+            if history_names:
+                lines.append("")
+                lines.append("• Names :")
+                for n in dict.fromkeys(history_names):
+                    if not URL_REGEX.search(n):
+                        lines.append(f"  • @{n}")
+                lines.append("")
+                lines.append("─────────────────────────────")
+
+            if history_profiles:
+                lines.append("")
+                lines.append("• Profile names :")
+                for p in dict.fromkeys(history_profiles):
+                    if not URL_REGEX.search(p):
+                        lines.append(f"  • {p}")
+                lines.append("")
+                lines.append("─────────────────────────────")
+
+            for k, v in other_fields.items():
+                if URL_REGEX.search(str(v)): continue
+                label = k.replace("_", " ").capitalize()
+                lines.append("")
+                lines.append("─────────────────────────────")
+                if isinstance(v, list):
+                    filtered = [item for item in v if not URL_REGEX.search(str(item))]
+                    if len(filtered) == 1:
+                        lines.append(f"• {label} : {filtered[0]}")
+                    else:
+                        lines.append(f"• {label} :")
+                        for item in filtered:
+                            lines.append(f"  • {item}")
+                else:
+                    lines.append(f"• {label} : {v}")
+        else:
+            for k, v in flat.items():
+                if is_empty(v): continue
+                if URL_REGEX.search(str(v)): continue
+                label = k.replace("_", " ").capitalize()
+                lines.append("")
+                lines.append("─────────────────────────────")
+                if isinstance(v, list):
+                    filtered = [item for item in v if not URL_REGEX.search(str(item))]
+                    if len(filtered) == 1:
+                        lines.append(f"• {label} : {filtered[0]}")
+                    else:
+                        lines.append(f"• {label} :")
+                        for item in filtered:
+                            lines.append(f"  • {item}")
+                else:
+                    lines.append(f"• {label} : {v}")
+
         lines.append("")
         lines.append("─────────────────────────────")
         lines.append("```")
+
         desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
         if len(desc) > 3950: desc = desc[:3900] + "\n... [tronqué] ...\n```"
         embed = discord.Embed(description=desc, color=BLACK)
