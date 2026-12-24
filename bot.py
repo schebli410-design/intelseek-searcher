@@ -27,6 +27,8 @@ UNLIMITED_IDS = {
     int(os.getenv("UNLIMITED_ID_2", "1570597577827549195")),
 }
 
+CREDIT_MANAGER_ROLE_ID = 1584999722442031134
+
 BLACK = discord.Color.from_rgb(0, 0, 0)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BANNER_PATH = os.path.join(BASE_DIR, "banner.png")
@@ -153,6 +155,7 @@ def add_credits_to_user(user_id, amount):
     save_db(db)
 
 LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\S+)", re.IGNORECASE)
+URL_REGEX = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
@@ -291,37 +294,6 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-def format_discord_block(usernames, display_names, query, credits, total):
-    usernames = list(dict.fromkeys(u for u in usernames if u))
-    display_names = list(dict.fromkeys(d for d in display_names if d))
-    at_names = [f"@{u}" if not u.startswith("@") else u for u in usernames]
-    all_names = at_names + display_names
-
-    lines = [
-        "```",
-        f"Discord — {query}",
-        "",
-        "Panel • 1/1",
-        "",
-        "Source : None"
-    ]
-
-    if all_names:
-        lines.append("")
-        lines.append("• Pseudos / noms :")
-        max_len = max(len(p) for p in all_names)
-        for p in all_names:
-            lines.append(f"  • {p.ljust(max_len)}")
-    else:
-        lines.append("")
-        lines.append("• Aucun pseudo / nom trouvé.")
-
-    lines += ["", "─────────────────────────────", "```"]
-    desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
-    if len(desc) > 3950:
-        desc = desc[:3900] + "\n... [tronqué] ...\n```"
-    return discord.Embed(description=desc, color=BLACK)
-
 async def export_results(interaction: discord.Interaction, records, query, current_index=0):
     await interaction.response.defer(ephemeral=True)
     rec = records[current_index]
@@ -329,10 +301,13 @@ async def export_results(interaction: discord.Interaction, records, query, curre
     flat = flatten_dict(rec.get("data", {}))
     for k, v in flat.items():
         if is_empty(v): continue
+        if URL_REGEX.search(str(v)): continue
         label = k.replace("_", " ").capitalize()
         if isinstance(v, list):
             lines.append(f"[+] {label} :")
-            for item in v: lines.append(f"    - {item}")
+            for item in v:
+                if URL_REGEX.search(str(item)): continue
+                lines.append(f"    - {item}")
         else:
             lines.append(f"[+] {label} : {v}")
     content = "\n".join(lines)
@@ -355,44 +330,6 @@ class EditSearchModal(discord.ui.Modal, title="Modifier la recherche"):
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, self.module_key, self.new_query.value.strip(), self.cluster_id, self.user_id, cost_credit=False)
-
-class DiscordHistoryPaginator(discord.ui.View):
-    def __init__(self, usernames, display_names, query, credits, total, module_key, cluster_id, user_id):
-        super().__init__(timeout=None)
-        self.usernames = usernames
-        self.display_names = display_names
-        self.query = query
-        self.credits = credits
-        self.total = total
-        self.module_key = module_key
-        self.cluster_id = cluster_id
-        self.user_id = user_id
-        self.edit_used = False
-        self.export_btn = discord.ui.Button(label="Exporter", style=discord.ButtonStyle.primary)
-        self.edit_btn = discord.ui.Button(label="Modifier la recherche", style=discord.ButtonStyle.secondary)
-        self.export_btn.callback = self.export
-        self.edit_btn.callback = self.edit
-        self.add_item(self.export_btn); self.add_item(self.edit_btn)
-
-    def build_embed(self):
-        return format_discord_block(self.usernames, self.display_names, self.query, self.credits, self.total)
-
-    async def export(self, interaction):
-        await interaction.response.defer(ephemeral=True)
-        lines = [f"Discord — {self.query}", ""]
-        for u in self.usernames: lines.append(f"@{u}")
-        for d in self.display_names: lines.append(f"{d}")
-        content = "\n".join(lines)
-        buffer = io.BytesIO(content.encode("utf-8"))
-        file = discord.File(buffer, filename="DataFix_prevnames.txt")
-        await interaction.followup.send("📄 Export :", file=file, ephemeral=True)
-
-    async def edit(self, interaction):
-        if self.edit_used:
-            await interaction.response.send_message("❌ Tu as déjà utilisé la modification gratuite pour cette recherche.", ephemeral=True)
-            return
-        self.edit_used = True
-        await interaction.response.send_modal(EditSearchModal(self.module_key, self.query, self.cluster_id, self.user_id))
 
 class UniversalPaginator(discord.ui.View):
     def __init__(self, records, query, credits, total, module_key, cluster_id, user_id):
@@ -433,15 +370,17 @@ class UniversalPaginator(discord.ui.View):
         lines.append("─────────────────────────────")
         for k, v in flat.items():
             if is_empty(v): continue
+            if URL_REGEX.search(str(v)): continue
             label = k.replace("_", " ").capitalize()
             lines.append("")
             lines.append("─────────────────────────────")
             if isinstance(v, list):
-                if len(v) == 1:
-                    lines.append(f"• {label} : {v[0]}")
+                filtered = [item for item in v if not URL_REGEX.search(str(item))]
+                if len(filtered) == 1:
+                    lines.append(f"• {label} : {filtered[0]}")
                 else:
                     lines.append(f"• {label} :")
-                    for item in v: lines.append(f"  • {item}")
+                    for item in filtered: lines.append(f"  • {item}")
             else:
                 lines.append(f"• {label} : {v}")
         lines.append("")
@@ -499,25 +438,6 @@ async def execute_search(interaction: discord.Interaction, module_key: str, quer
         if cost_credit:
             if not is_unlimited(user_id) and not use_credit(cluster_id, user_id):
                 await interaction.followup.send("❌ Crédits épuisés.", ephemeral=True); return
-
-        if module_key == "discord":
-            _, data = await api_request("/search", params={"type": "discord", "query": query_str, "limit": 100})
-            if not data.get("success"):
-                if cost_credit: refund_credit(cluster_id, user_id)
-                await interaction.followup.send("❌ Aucun résultat.", ephemeral=True)
-                return
-            results = data.get("results", [])
-            total = data.get("total", 0)
-            credits = data.get("credits_left", "N/A")
-            if not results or total == 0:
-                if cost_credit: refund_credit(cluster_id, user_id)
-                await interaction.followup.send("❌ Aucun résultat.", ephemeral=True)
-                return
-            flat_records = extract_records(results)
-            await schedule_review_reminder(user_id)
-            view = UniversalPaginator(flat_records, query_str, credits, len(flat_records), "discord", cluster_id, user_id)
-            await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
-            return
 
         status, data = await api_request("/search", params={"type": module_key, "query": query_str, "limit": 100})
         code = str(data.get("code", ""))
@@ -738,8 +658,12 @@ class DataFixBot(commands.Bot):
 bot = DataFixBot()
 
 @bot.command(name="addcredit")
-@commands.has_permissions(administrator=True)
 async def addcredit(ctx, member: discord.Member, amount: int):
+    has_admin = ctx.author.guild_permissions.administrator
+    has_role = any(role.id == CREDIT_MANAGER_ROLE_ID for role in ctx.author.roles)
+    if not (has_admin or has_role):
+        await ctx.send("❌ Tu n'as pas la permission d'utiliser cette commande.")
+        return
     if amount <= 0:
         await ctx.send("❌ Le nombre de crédits doit être positif.")
         return
