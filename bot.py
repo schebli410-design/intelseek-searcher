@@ -1169,17 +1169,19 @@ class DataFixBot(commands.Bot):
         super().__init__(command_prefix="+", intents=intents)
 
     async def setup_hook(self):
-        await self.tree.sync()
-        print("✅ Slash commands synchronisées.")
+        print("✅ Bot prêt (commandes préfixe).")
 
 bot = DataFixBot()
 
 # ==================== COMMANDES PRÉFIXE ====================
+def is_staff(member: discord.Member):
+    return member.guild_permissions.administrator or any(
+        role.id in (CREDIT_MANAGER_ROLE_ID, ADMIN_ROLE_ID) for role in member.roles
+    )
+
 @bot.command(name="addcredit")
 async def addcredit(ctx, member: discord.Member, amount: int):
-    has_admin = ctx.author.guild_permissions.administrator
-    has_role = any(role.id == CREDIT_MANAGER_ROLE_ID for role in ctx.author.roles)
-    if not (has_admin or has_role):
+    if not is_staff(ctx.author):
         await ctx.send("❌ Tu n'as pas la permission d'utiliser cette commande.")
         return
     if amount <= 0:
@@ -1195,23 +1197,37 @@ async def addcredit(ctx, member: discord.Member, amount: int):
 
 @bot.command(name="credits")
 async def credits_cmd(ctx, member: discord.Member = None):
-    target = member or ctx.author
-    cluster = get_cluster_id(target.id)
-    if is_unlimited(target.id):
-        embed = discord.Embed(title="💳 Crédits", description=f"{target.mention} a des recherches **illimitées**.", color=BLACK)
-    else:
-        embed = discord.Embed(
-            title="💳 Crédits",
-            description=f"{target.mention} a **{get_credits(cluster, target.id)}/{DAILY_CREDITS}** recherche(s) restante(s) aujourd'hui.",
-            color=BLACK
+    db = load_db()
+    if member is not None:
+        cluster = get_cluster_id(member.id)
+        if is_unlimited(member.id):
+            await ctx.send(f"💳 {member.mention} a des recherches **illimitées**.")
+            return
+        if str(cluster) not in db:
+            await ctx.send(f"💳 {member.mention} n'a aucun crédit enregistré.")
+            return
+        entry = db[str(cluster)]
+        await ctx.send(
+            f"💳 **{member.mention}** : {entry.get('credits', 0)} crédit(s) "
+            f"(date : {entry.get('date', 'N/A')})"
         )
-    await ctx.send(embed=embed)
+        return
+
+    if not db:
+        await ctx.send("💳 Aucun crédit enregistré pour le moment.")
+        return
+
+    lines = ["💳 **Tous les crédits enregistrés :**", ""]
+    for key, entry in db.items():
+        lines.append(f"• `{key}` — {entry.get('credits', 0)} crédit(s) ({entry.get('date', 'N/A')})")
+    content = "\n".join(lines)
+    if len(content) > 1900:
+        content = content[:1900] + "\n... [tronqué]"
+    await ctx.send(content)
 
 @bot.command(name="bl")
 async def blacklist_cmd(ctx, member: discord.Member = None):
-    has_admin = ctx.author.guild_permissions.administrator
-    has_role = any(role.id == CREDIT_MANAGER_ROLE_ID for role in ctx.author.roles)
-    if not (has_admin or has_role):
+    if not is_staff(ctx.author):
         await ctx.send("❌ Tu n'as pas la permission d'utiliser cette commande.")
         return
     if member is None:
@@ -1222,9 +1238,7 @@ async def blacklist_cmd(ctx, member: discord.Member = None):
 
 @bot.command(name="unbl")
 async def unblacklist_cmd(ctx, member: discord.Member = None):
-    has_admin = ctx.author.guild_permissions.administrator
-    has_role = any(role.id == CREDIT_MANAGER_ROLE_ID for role in ctx.author.roles)
-    if not (has_admin or has_role):
+    if not is_staff(ctx.author):
         await ctx.send("❌ Tu n'as pas la permission d'utiliser cette commande.")
         return
     if member is None:
@@ -1232,6 +1246,44 @@ async def unblacklist_cmd(ctx, member: discord.Member = None):
         return
     remove_blacklist(member.id)
     await ctx.send(f"✅ {member.mention} n'est plus blacklisté.")
+
+@bot.command(name="addkey")
+async def addkey_cmd(ctx, cle: str = None):
+    if not is_staff(ctx.author):
+        await ctx.send("❌ Tu n'as pas la permission d'utiliser cette commande.")
+        return
+    if not cle:
+        await ctx.send("❌ Utilisation : `+addkey <clé_arees>`")
+        return
+    cle = cle.strip()
+    if not cle.startswith("ares_ext_"):
+        await ctx.send("❌ Clé invalide (doit commencer par `ares_ext_`).")
+        return
+    cfg = load_config()
+    keys = cfg.get("arees_keys", []) or []
+    if cle in keys:
+        await ctx.send("ℹ️ Cette clé est déjà enregistrée.")
+        return
+    keys.append(cle)
+    cfg["arees_keys"] = keys
+    save_config(cfg)
+    await ctx.send(f"✅ Clé ajoutée. Total de clés dynamiques : {len(keys)}.")
+
+@bot.command(name="history")
+async def history_cmd(ctx, member: discord.Member = None):
+    if not is_staff(ctx.author):
+        await ctx.send("❌ Tu n'as pas la permission d'utiliser cette commande.")
+        return
+    target = member or ctx.author
+    hist = load_history().get(str(target.id), [])
+    if not hist:
+        await ctx.send(f"📜 Aucune recherche pour {target.mention}.")
+        return
+    lines = [f"📜 Historique de {target.mention} :", ""]
+    for h in hist[:15]:
+        icon = "✅" if h.get("ok") else "❌"
+        lines.append(f"{icon} `{h.get('module')}` — `{h.get('query')}` ({h.get('at', '')})")
+    await ctx.send("\n".join(lines)[:1900])
 
 @bot.command(name="data")
 async def data_help(ctx):
@@ -1245,12 +1297,12 @@ async def data_help(ctx):
         value=(
             "`+data` — afficher cette aide\n"
             "`+panel` — ouvrir le panel\n"
-            "`+credits [@user]` — voir les crédits d'un membre\n"
+            "`+credits [@user]` — voir les crédits (sans @ : tous)\n"
             "`+addcredit @user N` — ajouter des crédits (admin)\n"
             "`+bl @user` — blacklister un membre du panel (admin)\n"
-            "`+unbl @user` — retirer un membre de la blacklist (admin)\n"
-            "`/addkey <clé>` — ajouter une clé API Arees (admin)\n"
-            "`/history @user` — voir l'historique d'un membre (admin)"
+            "`+unbl @user` — retirer de la blacklist (admin)\n"
+            "`+addkey <clé>` — ajouter une clé API Arees (admin)\n"
+            "`+history [@user]` — voir l'historique d'un membre (admin)"
         ),
         inline=False
     )
@@ -1258,45 +1310,6 @@ async def data_help(ctx):
     embed.add_field(name="Modules", value=modules_txt[:1024], inline=False)
     embed.set_footer(text="DataFix • Aide")
     await ctx.send(embed=embed)
-
-# ==================== COMMANDES SLASH ====================
-@bot.tree.command(name="addkey", description="Ajouter une clé API Arees (admin)")
-async def slash_addkey(interaction: discord.Interaction, cle: str):
-    is_admin = interaction.user.guild_permissions.administrator
-    has_role = ADMIN_ROLE_ID and any(r.id == ADMIN_ROLE_ID for r in interaction.user.roles)
-    if not (is_admin or has_role):
-        await interaction.response.send_message("❌ Commande réservée aux admins.", ephemeral=True)
-        return
-    cle = cle.strip()
-    if not cle.startswith("ares_ext_"):
-        await interaction.response.send_message("❌ Clé invalide (doit commencer par `ares_ext_`).", ephemeral=True)
-        return
-    cfg = load_config()
-    keys = cfg.get("arees_keys", []) or []
-    if cle in keys:
-        await interaction.response.send_message("ℹ️ Cette clé est déjà enregistrée.", ephemeral=True)
-        return
-    keys.append(cle)
-    cfg["arees_keys"] = keys
-    save_config(cfg)
-    await interaction.response.send_message(f"✅ Clé ajoutée. Total de clés dynamiques : {len(keys)}.", ephemeral=True)
-
-@bot.tree.command(name="history", description="Voir l'historique des recherches d'un membre (admin)")
-async def slash_history(interaction: discord.Interaction, membre: discord.Member):
-    is_admin = interaction.user.guild_permissions.administrator
-    has_role = ADMIN_ROLE_ID and any(r.id == ADMIN_ROLE_ID for r in interaction.user.roles)
-    if not (is_admin or has_role):
-        await interaction.response.send_message("❌ Commande réservée aux admins.", ephemeral=True)
-        return
-    hist = load_history().get(str(membre.id), [])
-    if not hist:
-        await interaction.response.send_message(f"📜 Aucune recherche pour {membre.mention}.", ephemeral=True)
-        return
-    lines = [f"📜 Historique de {membre.mention} :", ""]
-    for h in hist[:15]:
-        icon = "✅" if h.get("ok") else "❌"
-        lines.append(f"{icon} `{h.get('module')}` — `{h.get('query')}` ({h.get('at', '')})")
-    await interaction.response.send_message("\n".join(lines)[:1900], ephemeral=True)
 
 # ==================== PANEL EMBED ====================
 def build_panel_embed():
@@ -1321,14 +1334,6 @@ async def panel(ctx):
         await ctx.send(embed=build_panel_embed(), view=PanelView(), file=file)
     else:
         await ctx.send(embed=build_panel_embed(), view=PanelView())
-
-@bot.tree.command(name="panel", description="Ouvrir le panel DataFix")
-async def slash_panel(interaction: discord.Interaction):
-    if os.path.exists(BANNER_PATH):
-        file = discord.File(BANNER_PATH, filename="banner.png")
-        await interaction.response.send_message(embed=build_panel_embed(), view=PanelView(), file=file)
-    else:
-        await interaction.response.send_message(embed=build_panel_embed(), view=PanelView())
 
 @bot.event
 async def on_ready():
