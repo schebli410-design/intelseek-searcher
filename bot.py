@@ -468,33 +468,14 @@ class IPMapView(discord.ui.View):
             url=url
         ))
 
-# --- Bouton Recherche Famille ---
-class FamilySearchView(discord.ui.View):
-    def __init__(self, query, cluster_id, user_id, parent_names):
-        super().__init__(timeout=600)
-        self.query = query
-        self.cluster_id = cluster_id
-        self.user_id = user_id
-        self.parent_names = {n.lower() for n in parent_names if n}
-
-    @discord.ui.button(label="🔎 Recherche famille", style=discord.ButtonStyle.primary)
-    async def family_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message("❌ Ce bouton ne t'appartient pas.", ephemeral=True)
-            return
-        await interaction.response.defer(ephemeral=True)
-        await execute_family_search(interaction, self.query, self.cluster_id, self.user_id, self.parent_names)
-
-# --- Recherche famille (IA + filtre strict) ---
-async def execute_family_search(interaction: discord.Interaction, query_str: str, cluster_id: str, user_id: int, parent_names: set):
-    # On extrait le nom de famille de la requête (dernier mot) et on cherche par nom
+# --- Recherche famille (sans parents forcés) ---
+async def execute_family_search(interaction: discord.Interaction, query_str: str, cluster_id: str, user_id: int):
     tokens = query_str.split()
     nom_famille = tokens[-1] if tokens else query_str
     if len(nom_famille) < 2:
         await interaction.followup.send("❌ Nom de famille trop court pour une recherche famille.", ephemeral=True)
         return
 
-    # On récupère les infos de la cible (adresse, ville, tel, nom) depuis une recherche de base
     status, data = await api_request("/search", params={"type": "all", "query": query_str, "limit": 100})
     if not data.get("success"):
         await interaction.followup.send("❌ Impossible de récupérer les infos de la cible.", ephemeral=True)
@@ -504,7 +485,6 @@ async def execute_family_search(interaction: discord.Interaction, query_str: str
         await interaction.followup.send("❌ Aucune fiche de base pour la recherche famille.", ephemeral=True)
         return
 
-    # On agrège les critères de la cible (nom, adresse, ville, tel)
     target = base_records[0]["data"]
     flat_target = flatten_dict(target)
     target_nom = (flat_target.get("nom") or nom_famille).lower()
@@ -513,7 +493,6 @@ async def execute_family_search(interaction: discord.Interaction, query_str: str
     target_adresse = (flat_target.get("adresse") or "").lower()
     target_tel = (flat_target.get("telephone") or flat_target.get("tel") or flat_target.get("phone") or "").lower()
 
-    # Recherche par nom de famille
     status2, data2 = await api_request("/search", params={"type": "all", "query": nom_famille, "limit": 100})
     if not data2.get("success"):
         await interaction.followup.send("❌ Aucun résultat pour la recherche famille.", ephemeral=True)
@@ -529,11 +508,6 @@ async def execute_family_search(interaction: discord.Interaction, query_str: str
         prenom = (flat.get("prenom") or "").lower()
         full_name = f"{prenom} {nom}".strip()
 
-        # Exclure les parents déjà connus
-        if any(p and (p in full_name or full_name in p) for p in parent_names):
-            continue
-
-        # Critères factuels
         crit = 0
         if nom and (nom == target_nom or nom in nom_famille.lower()):
             crit += 1
@@ -550,7 +524,6 @@ async def execute_family_search(interaction: discord.Interaction, query_str: str
         if target_tel and tel and tel == target_tel:
             crit += 1
 
-        # Filtre strict : au moins 2 critères factuels
         if crit >= 2:
             key = (full_name, adr, tel)
             if key in seen:
@@ -621,16 +594,31 @@ class UniversalPaginator(discord.ui.View):
         self.export_btn = discord.ui.Button(label="Exporter", style=discord.ButtonStyle.primary)
         self.next_btn = discord.ui.Button(label="Suivant ▶", style=discord.ButtonStyle.secondary)
         self.edit_btn = discord.ui.Button(label="Modifier la recherche", style=discord.ButtonStyle.secondary)
+        self.family_btn = discord.ui.Button(label="🔎 Recherche famille", style=discord.ButtonStyle.primary)
         self.prev_btn.callback = self.prev
         self.export_btn.callback = self.export
         self.next_btn.callback = self.next
         self.edit_btn.callback = self.edit
+        self.family_btn.callback = self.family
         self.add_item(self.prev_btn); self.add_item(self.export_btn); self.add_item(self.next_btn); self.add_item(self.edit_btn)
+        self.add_item(self.family_btn)
         self.update_buttons()
+        self.update_family_button()
 
     def update_buttons(self):
         self.prev_btn.disabled = self.index <= 0
         self.next_btn.disabled = self.index >= len(self.records) - 1
+
+    def current_has_parents(self):
+        if not self.records: return False
+        flat = flatten_dict(self.records[self.index].get("data", {}))
+        return any(k.startswith("parent_") and not is_empty(flat[k]) for k in flat)
+
+    def update_family_button(self):
+        has_parents = self.current_has_parents()
+        self.family_btn.disabled = has_parents
+        self.family_btn.style = discord.ButtonStyle.primary if not has_parents else discord.ButtonStyle.secondary
+        self.family_btn.label = "🔎 Recherche famille" if not has_parents else "👪 Parents présents"
 
     def build_embed(self, idx=None):
         if idx is None: idx = self.index
@@ -647,11 +635,7 @@ class UniversalPaginator(discord.ui.View):
         lines.append("Source : DataFix")
         lines.append(f"Requête :{self.query}")
 
-        if self.module_key == "discord":
-            lines.append("─────────────────────────────")
-            lines.append("Module hors ligne.")
-            lines.append("─────────────────────────────")
-        elif self.module_key == "advanced":
+        if self.module_key == "advanced":
             flat = flatten_dict(raw)
 
             def add_line(label, value):
@@ -743,12 +727,12 @@ class UniversalPaginator(discord.ui.View):
 
     async def prev(self, interaction):
         if self.index > 0:
-            self.index -= 1; self.update_buttons()
+            self.index -= 1; self.update_buttons(); self.update_family_button()
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
     async def next(self, interaction):
         if self.index < len(self.records) - 1:
-            self.index += 1; self.update_buttons()
+            self.index += 1; self.update_buttons(); self.update_family_button()
             await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
     async def export(self, interaction):
@@ -760,6 +744,13 @@ class UniversalPaginator(discord.ui.View):
             return
         self.edit_used = True
         await interaction.response.send_modal(EditSearchModal(self.module_key, self.query, self.cluster_id, self.user_id))
+
+    async def family(self, interaction):
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("❌ Ce bouton ne t'appartient pas.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        await execute_family_search(interaction, self.query, self.cluster_id, self.user_id)
 
 REMINDER_LOCK = asyncio.Lock()
 
@@ -1064,7 +1055,6 @@ class LaunchSearchView(discord.ui.View):
 
     @discord.ui.button(label="Réinitialiser", emoji="🔄", style=discord.ButtonStyle.secondary, row=1)
     async def reset_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        # Réinitialise la sélection et renvoie une nouvelle vue vierge
         new_view = LaunchSearchView()
         await interaction.response.edit_message(content="Choisis un module :", view=new_view)
 
