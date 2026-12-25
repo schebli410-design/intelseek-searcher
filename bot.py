@@ -2,7 +2,6 @@ import os
 import re
 import io
 import json
-import time
 import asyncio
 import datetime
 import threading
@@ -25,7 +24,6 @@ REVIEW_CHANNEL_ID = int(os.getenv("REVIEW_CHANNEL_ID", "1584429091455770774"))
 
 # --- Arees API ---
 AREES_BASE = "https://arees.top/api/external/v1"
-
 AREES_API_KEYS = [
     k.strip() for k in (os.getenv("AREES_API_KEYS", "") or "").split(",") if k.strip()
 ] or [
@@ -40,31 +38,17 @@ UNLIMITED_IDS = {
 }
 
 CREDIT_MANAGER_ROLE_ID = 1584999722442031134
-ADMIN_ROLE_ID = int(os.getenv("ADMIN_ROLE_ID", "0"))
 
-# --- Couleurs & chemins ---
-ACCENT = discord.Color.from_rgb(10, 14, 26)      # bleu nuit
 BLACK = discord.Color.from_rgb(0, 0, 0)
-SUCCESS = discord.Color.from_rgb(46, 204, 113)
-WARN = discord.Color.from_rgb(241, 196, 15)
-DANGER = discord.Color.from_rgb(231, 76, 60)
-
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BANNER_PATH = os.path.join(BASE_DIR, "banner.png")
 DB_FILE = os.path.join(BASE_DIR, "credits_db.json")
 IP_FILE = os.path.join(BASE_DIR, "ip_accounts.json")
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
-HISTORY_FILE = os.path.join(BASE_DIR, "history.json")
-STATS_FILE = os.path.join(BASE_DIR, "stats.json")
-ERROR_LOG = os.path.join(BASE_DIR, "errors.log")
-CACHE_FILE = os.path.join(BASE_DIR, "cache.json")
 
 DAILY_CREDITS = 4
-COOLDOWN_SECONDS = 3
-CACHE_TTL = 300  # 5 min
-BOT_VERSION = "2.0"
 
-# --- Emojis ---
+# --- Emojis personnalisés DataFix ---
 EMOJI_LOUPE = "<:loupe:1585351746912395284>"
 EMOJI_FICHIER = "<a:fichier:1585349923765882964>"
 EMOJI_DC = "<:dc:1585347783244775524>"
@@ -85,15 +69,15 @@ EMOJI_SEARCH = "<:loupe:1585351746912395284>"
 EMOJI_CREDIT = "<a:atls:1585361559717150981>"
 EMOJI_ONLINE = "<a:online:1585349333266595900>"
 
-# --- Stockage JSON ---
-def load_json(path, default=None):
+# --- Stockage ---
+def load_json(path):
     if not os.path.exists(path):
-        return default if default is not None else {}
+        return {}
     try:
         with open(path, "r") as f:
             return json.load(f)
     except Exception:
-        return default if default is not None else {}
+        return {}
 
 def save_json(path, data):
     with open(path, "w") as f:
@@ -105,22 +89,7 @@ def load_ip_map(): return load_json(IP_FILE)
 def save_ip_map(data): save_json(IP_FILE, data)
 def load_config(): return load_json(CONFIG_FILE)
 def save_config(data): save_json(CONFIG_FILE, data)
-def load_history(): return load_json(HISTORY_FILE)
-def save_history(data): save_json(HISTORY_FILE, data)
-def load_stats(): return load_json(STATS_FILE, {"searches": 0, "success": 0, "fail": 0, "modules": {}, "users": {}})
-def save_stats(data): save_json(STATS_FILE, data)
-def load_cache(): return load_json(CACHE_FILE, {})
-def save_cache(data): save_json(CACHE_FILE, data)
 
-def log_error(module, code, message):
-    try:
-        with open(ERROR_LOG, "a") as f:
-            ts = datetime.datetime.now().isoformat()
-            f.write(f"[{ts}] {module} | {code} | {message}\n")
-    except Exception:
-        pass
-
-# --- Crédits ---
 def has_review_reminded_today(user_id):
     return load_config().get(f"reminded_{user_id}") == datetime.date.today().isoformat()
 
@@ -195,59 +164,12 @@ def add_credits_to_user(user_id, amount):
     db[key]["credits"] += amount
     save_db(db)
 
-# --- Cooldown ---
-_COOLDOWNS = {}
-
-def check_cooldown(user_id):
-    now = time.time()
-    last = _COOLDOWNS.get(user_id, 0)
-    if now - last < COOLDOWN_SECONDS:
-        return COOLDOWN_SECONDS - (now - last)
-    _COOLDOWNS[user_id] = now
-    return 0
-
-# --- Historique ---
-def add_history(user_id, module, query, ok):
-    hist = load_history()
-    key = str(user_id)
-    entries = hist.get(key, [])
-    entries.insert(0, {
-        "module": module,
-        "query": query,
-        "at": datetime.datetime.now().isoformat(),
-        "ok": ok
-    })
-    hist[key] = entries[:10]
-    save_history(hist)
-
-# --- Stats ---
-def bump_stats(module, ok, user_id):
-    stats = load_stats()
-    stats["searches"] = stats.get("searches", 0) + 1
-    if ok:
-        stats["success"] = stats.get("success", 0) + 1
-    else:
-        stats["fail"] = stats.get("fail", 0) + 1
-    mods = stats.get("modules", {})
-    mods[module] = mods.get(module, 0) + 1
-    stats["modules"] = mods
-    users = stats.get("users", {})
-    today = datetime.date.today().isoformat()
-    u = users.get(str(user_id), {"total": 0, "today": 0, "date": today, "first": today})
-    u["total"] = u.get("total", 0) + 1
-    if u.get("date") != today:
-        u["date"] = today
-        u["today"] = 0
-    u["today"] = u.get("today", 0) + 1
-    users[str(user_id)] = u
-    stats["users"] = users
-    save_stats(stats)
-
-# --- Validation ---
 LINK_REGEX = re.compile(r"(discord\.gg/\S+|\.gg/\S+|/exemple|https?://\S+|www\.\S+)", re.IGNORECASE)
+URL_REGEX = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 def contains_forbidden_link(text: str):
     return bool(LINK_REGEX.search(text))
 
+# --- Validation Nom/Prénom ---
 NAME_CLEAN_RE = re.compile(r"[^a-zA-ZÀ-ÿ\s\-']")
 NAME_VALID_RE = re.compile(r"^[a-zA-ZÀ-ÿ][a-zA-ZÀ-ÿ\s\-']*$")
 
@@ -294,7 +216,6 @@ MODULES = {
     "nir": {"label": "NIR", "emoji": EMOJI_FICHIER, "desc": "Décodage numéro sécu.", "example": "1 85 05 78 006 084"},
 }
 
-# --- APIs ---
 async def api_request(endpoint, params=None):
     headers = {"Authorization": f"Bearer {API_KEY}"}
     timeout = aiohttp.ClientTimeout(total=25)
@@ -420,46 +341,6 @@ async def ipgeo_request(ip: str):
     except Exception as e:
         return 500, {"error": f"Erreur IPGeolocation : {e}"}
 
-# --- Vérification clés Arees au démarrage ---
-async def verify_arees_keys():
-    if not AREES_API_KEYS:
-        print("⚠️ Aucune clé Arees configurée.")
-        return
-    timeout = aiohttp.ClientTimeout(total=10)
-    for i, key in enumerate(AREES_API_KEYS):
-        try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(f"{AREES_BASE}/stats",
-                                       headers={"Authorization": f"Bearer {key}"}) as resp:
-                    if resp.status == 200:
-                        print(f"✅ Clé Arees #{i+1} valide")
-                    else:
-                        data = await resp.text()
-                        print(f"⚠️ Clé Arees #{i+1} invalide ({resp.status}): {data[:120]}")
-        except Exception as e:
-            print(f"❌ Clé Arees #{i+1} erreur : {e}")
-
-# --- Cache ---
-def get_cached(module, query):
-    cache = load_cache()
-    key = f"{module}:{query}"
-    entry = cache.get(key)
-    if not entry:
-        return None
-    if time.time() - entry.get("at", 0) > CACHE_TTL:
-        return None
-    return entry.get("records")
-
-def set_cached(module, query, records):
-    cache = load_cache()
-    key = f"{module}:{query}"
-    cache[key] = {"at": time.time(), "records": records}
-    # Nettoyage des entrées expirées
-    now = time.time()
-    cache = {k: v for k, v in cache.items() if now - v.get("at", 0) <= CACHE_TTL}
-    save_cache(cache)
-
-# --- Utilitaires résultat ---
 def flatten_dict(d, parent_key="", sep="_"):
     items = {}
     if isinstance(d, dict):
@@ -504,7 +385,6 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
-# --- Export TXT ---
 async def export_results(interaction: discord.Interaction, records, query, current_index=0):
     await interaction.response.defer(ephemeral=True)
     rec = records[current_index]
@@ -576,7 +456,146 @@ async def export_results(interaction: discord.Interaction, records, query, curre
         file=file, ephemeral=True
     )
 
-# --- Modals ---
+# --- Bouton Google Maps (IP) ---
+class IPMapView(discord.ui.View):
+    def __init__(self, lat, lon, ip):
+        super().__init__(timeout=None)
+        self.lat, self.lon, self.ip = lat, lon, ip
+        url = f"https://www.google.com/maps/search/?api=1&query={lat},{lon}"
+        self.add_item(discord.ui.Button(
+            label="📍 Voir sur Google Maps",
+            style=discord.ButtonStyle.link,
+            url=url
+        ))
+
+# --- Bouton Recherche Famille ---
+class FamilySearchView(discord.ui.View):
+    def __init__(self, query, cluster_id, user_id, parent_names):
+        super().__init__(timeout=600)
+        self.query = query
+        self.cluster_id = cluster_id
+        self.user_id = user_id
+        self.parent_names = {n.lower() for n in parent_names if n}
+
+    @discord.ui.button(label="🔎 Recherche famille", style=discord.ButtonStyle.primary)
+    async def family_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("❌ Ce bouton ne t'appartient pas.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        await execute_family_search(interaction, self.query, self.cluster_id, self.user_id, self.parent_names)
+
+# --- Recherche famille (IA + filtre strict) ---
+async def execute_family_search(interaction: discord.Interaction, query_str: str, cluster_id: str, user_id: int, parent_names: set):
+    # On extrait le nom de famille de la requête (dernier mot) et on cherche par nom
+    tokens = query_str.split()
+    nom_famille = tokens[-1] if tokens else query_str
+    if len(nom_famille) < 2:
+        await interaction.followup.send("❌ Nom de famille trop court pour une recherche famille.", ephemeral=True)
+        return
+
+    # On récupère les infos de la cible (adresse, ville, tel, nom) depuis une recherche de base
+    status, data = await api_request("/search", params={"type": "all", "query": query_str, "limit": 100})
+    if not data.get("success"):
+        await interaction.followup.send("❌ Impossible de récupérer les infos de la cible.", ephemeral=True)
+        return
+    base_records = extract_records(data.get("results", []))
+    if not base_records:
+        await interaction.followup.send("❌ Aucune fiche de base pour la recherche famille.", ephemeral=True)
+        return
+
+    # On agrège les critères de la cible (nom, adresse, ville, tel)
+    target = base_records[0]["data"]
+    flat_target = flatten_dict(target)
+    target_nom = (flat_target.get("nom") or nom_famille).lower()
+    target_ville = (flat_target.get("ville") or "").lower()
+    target_cp = (flat_target.get("code_postal") or flat_target.get("cp") or "").lower()
+    target_adresse = (flat_target.get("adresse") or "").lower()
+    target_tel = (flat_target.get("telephone") or flat_target.get("tel") or flat_target.get("phone") or "").lower()
+
+    # Recherche par nom de famille
+    status2, data2 = await api_request("/search", params={"type": "all", "query": nom_famille, "limit": 100})
+    if not data2.get("success"):
+        await interaction.followup.send("❌ Aucun résultat pour la recherche famille.", ephemeral=True)
+        return
+    candidates = extract_records(data2.get("results", []))
+
+    matches = []
+    seen = set()
+    for rec in candidates:
+        d = rec.get("data", {})
+        flat = flatten_dict(d)
+        nom = (flat.get("nom") or "").lower()
+        prenom = (flat.get("prenom") or "").lower()
+        full_name = f"{prenom} {nom}".strip()
+
+        # Exclure les parents déjà connus
+        if any(p and (p in full_name or full_name in p) for p in parent_names):
+            continue
+
+        # Critères factuels
+        crit = 0
+        if nom and (nom == target_nom or nom in nom_famille.lower()):
+            crit += 1
+        ville = (flat.get("ville") or "").lower()
+        if target_ville and ville and ville == target_ville:
+            crit += 1
+        cp = (flat.get("code_postal") or flat.get("cp") or "").lower()
+        if target_cp and cp and cp == target_cp:
+            crit += 1
+        adr = (flat.get("adresse") or "").lower()
+        if target_adresse and adr and adr == target_adresse:
+            crit += 1
+        tel = (flat.get("telephone") or flat.get("tel") or flat.get("phone") or "").lower()
+        if target_tel and tel and tel == target_tel:
+            crit += 1
+
+        # Filtre strict : au moins 2 critères factuels
+        if crit >= 2:
+            key = (full_name, adr, tel)
+            if key in seen:
+                continue
+            seen.add(key)
+            matches.append({"rec": rec, "crit": crit, "full_name": full_name})
+
+    if not matches:
+        embed = discord.Embed(
+            title="❌ Aucun membre de la famille trouvé",
+            description="Aucun résultat ne partage au moins 2 critères factuels avec la cible (nom + adresse/ville/téléphone).",
+            color=BLACK
+        )
+        await interaction.followup.send(embed=embed, ephemeral=True)
+        return
+
+    lines = ["```"]
+    lines.append(f"Recherche famille — {query_str}")
+    lines.append("")
+    lines.append(f"Panel • 1/{len(matches)}")
+    lines.append("")
+    lines.append("Source : DataFix")
+    lines.append(f"Requête :{nom_famille}")
+    lines.append("─────────────────────────────")
+    lines.append("MEMBRES POTENTIELS (≥2 critères)")
+    lines.append("─────────────────────────────")
+
+    for i, m in enumerate(matches[:20]):
+        flat = flatten_dict(m["rec"].get("data", {}))
+        lines.append("")
+        lines.append(f"{i+1}. {m['full_name']}  ({m['crit']} critères)")
+        for k in ("date_naissance", "adresse", "code_postal", "cp", "ville", "telephone", "tel", "email"):
+            if k in flat and not is_empty(flat[k]):
+                label = k.replace("_", " ").capitalize()
+                lines.append(f"   • {label} : {flat[k]}")
+
+    lines.append("")
+    lines.append("─────────────────────────────")
+    lines.append("```")
+
+    desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
+    if len(desc) > 3950:
+        desc = desc[:3900] + "\n... [tronqué] ...\n```"
+    await interaction.followup.send(embed=discord.Embed(description=desc, color=BLACK), ephemeral=True)
+
 class EditSearchModal(discord.ui.Modal, title="Modifier la recherche"):
     def __init__(self, module_key, query_str, cluster_id, user_id):
         super().__init__()
@@ -590,7 +609,6 @@ class EditSearchModal(discord.ui.Modal, title="Modifier la recherche"):
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, self.module_key, self.new_query.value.strip(), self.cluster_id, self.user_id, cost_credit=False)
 
-# --- Paginateur ---
 class UniversalPaginator(discord.ui.View):
     def __init__(self, records, query, credits, total, module_key, cluster_id, user_id):
         super().__init__(timeout=None)
@@ -629,7 +647,11 @@ class UniversalPaginator(discord.ui.View):
         lines.append("Source : DataFix")
         lines.append(f"Requête :{self.query}")
 
-        if self.module_key == "advanced":
+        if self.module_key == "discord":
+            lines.append("─────────────────────────────")
+            lines.append("Module hors ligne.")
+            lines.append("─────────────────────────────")
+        elif self.module_key == "advanced":
             flat = flatten_dict(raw)
 
             def add_line(label, value):
@@ -715,7 +737,7 @@ class UniversalPaginator(discord.ui.View):
 
         desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
         if len(desc) > 3950: desc = desc[:3900] + "\n... [tronqué] ...\n```"
-        embed = discord.Embed(description=desc, color=ACCENT)
+        embed = discord.Embed(description=desc, color=BLACK)
         self._cache[idx] = embed
         return embed
 
@@ -739,7 +761,6 @@ class UniversalPaginator(discord.ui.View):
         self.edit_used = True
         await interaction.response.send_modal(EditSearchModal(self.module_key, self.query, self.cluster_id, self.user_id))
 
-# --- Rappel avis ---
 REMINDER_LOCK = asyncio.Lock()
 
 async def schedule_review_reminder(user_id: int):
@@ -755,137 +776,65 @@ async def schedule_review_reminder(user_id: int):
             embed = discord.Embed(
                 title="⭐ Votre avis sur DataFix",
                 description="Vous avez utilisé DataFix aujourd'hui !\nSouhaitez-vous laisser un avis sur votre expérience ?",
-                color=ACCENT
+                color=BLACK
             )
             await user.send(embed=embed, view=ReviewReminderView())
         except Exception: pass
     asyncio.create_task(_send())
 
-# --- Vue "Réessayer" ---
-class RetryView(discord.ui.View):
-    def __init__(self, module_key, query, cluster_id, user_id, is_ip=False):
-        super().__init__(timeout=300)
-        self.module_key = module_key
-        self.query = query
-        self.cluster_id = cluster_id
-        self.user_id = user_id
-        self.is_ip = is_ip
-
-    @discord.ui.button(label="🔄 Réessayer", style=discord.ButtonStyle.primary)
-    async def retry(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.user_id:
-            await interaction.response.send_message("❌ Ce bouton ne t'appartient pas.", ephemeral=True)
-            return
-        await interaction.response.defer(ephemeral=True)
-        if self.is_ip:
-            await execute_ip_lookup(interaction, self.query, self.cluster_id, self.user_id, cost_credit=False)
-        else:
-            await execute_search(interaction, self.module_key, self.query, self.cluster_id, self.user_id, cost_credit=False)
-
-# --- Exécution recherche ---
 async def execute_search(interaction: discord.Interaction, module_key: str, query_str: str, cluster_id: str, user_id: int, cost_credit=True):
     try:
         if MODULES.get(module_key, {}).get("offline"):
             await interaction.followup.send("🔴 Ce module est hors ligne.", ephemeral=True)
             return
 
-        # Cooldown (uniquement si on facture, pas sur retry/edit)
-        if cost_credit:
-            cd = check_cooldown(user_id)
-            if cd > 0:
-                await interaction.followup.send(f"⏳ Attends encore **{cd:.1f}s** avant de relancer une recherche.", ephemeral=True)
-                return
-
         if cost_credit:
             if not is_unlimited(user_id) and not use_credit(cluster_id, user_id):
-                embed = discord.Embed(
-                    title="❌ Crédits épuisés",
-                    description=f"Tu as utilisé tes **{DAILY_CREDITS}** recherches aujourd'hui.\nReviens demain ou demande à un admin de t'ajouter des crédits.",
-                    color=DANGER
-                )
-                await interaction.followup.send(embed=embed, ephemeral=True); return
-
-        # Cache
-        cached = get_cached(module_key, query_str)
-        if cached:
-            records = cached
-            credits = data_credits_dummy()
-            await schedule_review_reminder(user_id)
-            view = UniversalPaginator(records, query_str, credits, len(records), module_key, cluster_id, user_id)
-            await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
-            return
+                await interaction.followup.send("❌ Crédits épuisés.", ephemeral=True); return
 
         status, data = await api_request("/search", params={"type": module_key, "query": query_str, "limit": 100})
         code = str(data.get("code", ""))
         if not data.get("success"):
             if code in ("NO_RESULT", "TIMEOUT", "CLIENT_ERROR") or code.startswith("HTTP_50"):
                 if cost_credit: refund_credit(cluster_id, user_id)
-                log_error(module_key, code, str(data.get("error", "")))
-                bump_stats(module_key, False, user_id)
-                add_history(user_id, module_key, query_str, False)
-                embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour : `{query_str}`", color=DANGER)
-                await interaction.followup.send(embed=embed, ephemeral=True, view=RetryView(module_key, query_str, cluster_id, user_id))
-                return
+                embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour : `{query_str}`", color=BLACK)
+                await interaction.followup.send(embed=embed, ephemeral=True); return
             err = str(data.get("error", "Erreur inconnue"))[:300]
-            log_error(module_key, code, err)
-            bump_stats(module_key, False, user_id)
-            add_history(user_id, module_key, query_str, False)
-            embed = discord.Embed(title="❌ Erreur API", description=f"Code : `{data.get('code')}`\nMessage : {err}", color=DANGER)
-            await interaction.followup.send(embed=embed, ephemeral=True, view=RetryView(module_key, query_str, cluster_id, user_id))
-            return
+            embed = discord.Embed(title="❌ Erreur API", description=f"Code : `{data.get('code')}`\nMessage : {err}", color=BLACK)
+            await interaction.followup.send(embed=embed, ephemeral=True); return
 
         results = data.get("results", [])
         total = data.get("total", 0)
         credits = data.get("credits_left", "N/A")
         if not results or total == 0:
             if cost_credit: refund_credit(cluster_id, user_id)
-            bump_stats(module_key, False, user_id)
-            add_history(user_id, module_key, query_str, False)
-            embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour : `{query_str}`", color=DANGER)
-            await interaction.followup.send(embed=embed, ephemeral=True, view=RetryView(module_key, query_str, cluster_id, user_id)); return
+            embed = discord.Embed(title="❌ Aucun résultat", description=f"Aucune fiche trouvée pour : `{query_str}`", color=BLACK)
+            await interaction.followup.send(embed=embed, ephemeral=True); return
 
         flat_records = extract_records(results)
         if not flat_records:
             if cost_credit: refund_credit(cluster_id, user_id)
-            bump_stats(module_key, False, user_id)
-            add_history(user_id, module_key, query_str, False)
-            embed = discord.Embed(title="❌ Aucun résultat exploitable", description="Les fiches renvoyées sont vides.", color=DANGER)
+            embed = discord.Embed(title="❌ Aucun résultat exploitable", description="Les fiches renvoyées sont vides.", color=BLACK)
             await interaction.followup.send(embed=embed, ephemeral=True); return
 
-        set_cached(module_key, query_str, flat_records)
-        bump_stats(module_key, True, user_id)
-        add_history(user_id, module_key, query_str, True)
         await schedule_review_reminder(user_id)
         view = UniversalPaginator(flat_records, query_str, credits, len(flat_records), module_key, cluster_id, user_id)
         await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)
 
     except Exception as e:
         if cost_credit: refund_credit(cluster_id, user_id)
-        log_error(module_key, "INTERNAL", f"{type(e).__name__}: {e}")
         try:
-            embed = discord.Embed(title="❌ Erreur interne", description=f"`{type(e).__name__}: {str(e)[:300]}`", color=DANGER)
+            embed = discord.Embed(title="❌ Erreur interne", description=f"`{type(e).__name__}: {str(e)[:300]}`", color=BLACK)
             if interaction.response.is_done(): await interaction.followup.send(embed=embed, ephemeral=True)
             else: await interaction.response.send_message(embed=embed, ephemeral=True)
         except Exception: pass
 
-def data_credits_dummy():
-    return "cache"
-
-# --- IP Lookup ---
-async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, cluster_id: str, user_id: int, cost_credit=True):
-    if cost_credit:
-        cd = check_cooldown(user_id)
-        if cd > 0:
-            await interaction.followup.send(f"⏳ Attends encore **{cd:.1f}s**.", ephemeral=True)
-            return
+async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, cluster_id: str, user_id: int):
     status, data = await ipgeo_request(ip_str)
     if status != 200 or "error" in data:
-        if cost_credit: refund_credit(cluster_id, user_id)
-        bump_stats("ip", False, user_id)
-        add_history(user_id, "ip", ip_str, False)
-        embed = discord.Embed(title="❌ Erreur IP Lookup", description=str(data.get("error", "IP invalide ou API indisponible."))[:300], color=DANGER)
-        await interaction.followup.send(embed=embed, ephemeral=True, view=RetryView("ip", ip_str, cluster_id, user_id, is_ip=True)); return
-
+        refund_credit(cluster_id, user_id)
+        embed = discord.Embed(title="❌ Erreur IP Lookup", description=str(data.get("error", "IP invalide ou API indisponible."))[:300], color=BLACK)
+        await interaction.followup.send(embed=embed, ephemeral=True); return
     def g(d, *keys, default="N/A"):
         for k in keys:
             v = d.get(k)
@@ -903,31 +852,23 @@ async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, clust
     lines += ["", "─────────────────────────────", "```"]
     desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
     if len(desc) > 3950: desc = desc[:3900] + "\n... [tronqué] ...\n```"
-    bump_stats("ip", True, user_id)
-    add_history(user_id, "ip", ip_str, True)
-    await interaction.followup.send(embed=discord.Embed(description=desc, color=ACCENT), ephemeral=True)
+    lat = g(loc, "latitude", default=None)
+    lon = g(loc, "longitude", default=None)
+    view = IPMapView(lat, lon, ip_str) if lat and lon else None
+    await interaction.followup.send(embed=discord.Embed(description=desc, color=BLACK), view=view, ephemeral=True)
 
-# --- Discord Names ---
-async def execute_discord_names(interaction: discord.Interaction, user_id_str: str, cluster_id: str, requester_id: int, cost_credit=True):
-    if cost_credit:
-        cd = check_cooldown(requester_id)
-        if cd > 0:
-            await interaction.followup.send(f"⏳ Attends encore **{cd:.1f}s**.", ephemeral=True)
-            return
+async def execute_discord_names(interaction: discord.Interaction, user_id_str: str, cluster_id: str, requester_id: int):
     status, data = await arees_request(f"/users/{user_id_str}/names")
     if status != 200 or not data.get("success"):
         refund_credit(cluster_id, requester_id)
         code = data.get("code", "ERROR")
         err = str(data.get("error", "Erreur inconnue"))[:300]
-        log_error("discord", code, err)
-        bump_stats("discord", False, requester_id)
-        add_history(requester_id, "discord", user_id_str, False)
         embed = discord.Embed(
             title="❌ Erreur Discord History",
             description=f"Code : `{code}`\nMessage : {err}",
-            color=DANGER
+            color=BLACK
         )
-        await interaction.followup.send(embed=embed, ephemeral=True, view=RetryView("discord", user_id_str, cluster_id, requester_id))
+        await interaction.followup.send(embed=embed, ephemeral=True)
         return
 
     usernames = data.get("usernames", []) or []
@@ -936,14 +877,13 @@ async def execute_discord_names(interaction: discord.Interaction, user_id_str: s
 
     if not (usernames or display_names or guild_tags):
         refund_credit(cluster_id, requester_id)
-        bump_stats("discord", False, requester_id)
-        add_history(requester_id, "discord", user_id_str, False)
         embed = discord.Embed(
             title="❌ Aucun résultat",
             description=f"Aucun pseudo observé pour l'ID `{user_id_str}`.",
-            color=DANGER
+            color=BLACK
         )
-        await interaction.followup.send(embed=embed, ephemeral=True); return
+        await interaction.followup.send(embed=embed, ephemeral=True)
+        return
 
     def fmt_date(d):
         if not d: return "N/A"
@@ -991,11 +931,8 @@ async def execute_discord_names(interaction: discord.Interaction, user_id_str: s
     desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
     if len(desc) > 3950:
         desc = desc[:3900] + "\n... [tronqué] ...\n```"
-    bump_stats("discord", True, requester_id)
-    add_history(requester_id, "discord", user_id_str, True)
-    await interaction.followup.send(embed=discord.Embed(description=desc, color=ACCENT), ephemeral=True)
+    await interaction.followup.send(embed=discord.Embed(description=desc, color=BLACK), ephemeral=True)
 
-# --- Modals ---
 class AdvancedModal(discord.ui.Modal, title="Recherche Avancée"):
     def __init__(self):
         super().__init__()
@@ -1009,12 +946,11 @@ class AdvancedModal(discord.ui.Modal, title="Recherche Avancée"):
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user; cluster = get_cluster_id(member.id)
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
-            embed = discord.Embed(title="❌ Crédits épuisés", description=f"Tu as utilisé tes **{DAILY_CREDITS}** recherches aujourd'hui.", color=DANGER)
-            await interaction.response.send_message(embed=embed, ephemeral=True); return
+            await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True); return
         raw_name = self.nom_prenom.value.strip()
         if raw_name and not is_valid_name(raw_name):
             refund_credit(cluster, member.id)
-            embed = discord.Embed(title="❌ Nom / Prénom invalide", description="Uniquement des lettres, tirets ou apostrophes (min. 2 lettres, pas de chiffres).", color=DANGER)
+            embed = discord.Embed(title="❌ Nom / Prénom invalide", description="Uniquement des lettres, tirets ou apostrophes (min. 2 lettres, pas de chiffres).", color=BLACK)
             await interaction.response.send_message(embed=embed, ephemeral=True); return
         age_raw = self.age.value.strip()
         age_param = ""
@@ -1050,10 +986,9 @@ class IPModal(discord.ui.Modal, title="IP Lookup"):
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user; cluster = get_cluster_id(member.id)
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
-            embed = discord.Embed(title="❌ Crédits épuisés", description=f"Tu as utilisé tes **{DAILY_CREDITS}** recherches aujourd'hui.", color=DANGER)
-            await interaction.response.send_message(embed=embed, ephemeral=True); return
+            await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True); return
         await interaction.response.defer(ephemeral=True)
-        await execute_ip_lookup(interaction, self.ip.value.strip(), cluster, member.id, cost_credit=False)
+        await execute_ip_lookup(interaction, self.ip.value.strip(), cluster, member.id)
 
 class DiscordNamesModal(discord.ui.Modal, title="Discord History — Previous Names"):
     def __init__(self):
@@ -1077,11 +1012,10 @@ class DiscordNamesModal(discord.ui.Modal, title="Discord History — Previous Na
             )
             return
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
-            embed = discord.Embed(title="❌ Crédits épuisés", description=f"Tu as utilisé tes **{DAILY_CREDITS}** recherches aujourd'hui.", color=DANGER)
-            await interaction.response.send_message(embed=embed, ephemeral=True)
+            await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
-        await execute_discord_names(interaction, uid, cluster, member.id, cost_credit=False)
+        await execute_discord_names(interaction, uid, cluster, member.id)
 
 class RequestModal(discord.ui.Modal):
     def __init__(self, module_key):
@@ -1094,12 +1028,10 @@ class RequestModal(discord.ui.Modal):
     async def on_submit(self, interaction: discord.Interaction):
         member = interaction.user; cluster = get_cluster_id(member.id)
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
-            embed = discord.Embed(title="❌ Crédits épuisés", description=f"Tu as utilisé tes **{DAILY_CREDITS}** recherches aujourd'hui.", color=DANGER)
-            await interaction.response.send_message(embed=embed, ephemeral=True); return
+            await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True); return
         await interaction.response.defer(ephemeral=True)
         await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id, cost_credit=False)
 
-# --- Sélecteur de module ---
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
         options = []
@@ -1115,8 +1047,8 @@ class ModuleSelect(discord.ui.Select):
         if mod.get("offline"):
             embed = discord.Embed(
                 title="🔴 Module hors ligne",
-                description=f"Le module **{mod['label']}** est actuellement inutilisable.\nRéessaie plus tard.",
-                color=DANGER
+                description=f"Le module **{mod['label']}** est actuellement inutilisable.\nRessaie plus tard.",
+                color=BLACK
             )
             await interaction.response.send_message(embed=embed, ephemeral=True)
             return
@@ -1130,7 +1062,12 @@ class LaunchSearchView(discord.ui.View):
         super().__init__(timeout=180)
         self.add_item(ModuleSelect())
 
-# --- Avis ---
+    @discord.ui.button(label="Réinitialiser", emoji="🔄", style=discord.ButtonStyle.secondary, row=1)
+    async def reset_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        # Réinitialise la sélection et renvoie une nouvelle vue vierge
+        new_view = LaunchSearchView()
+        await interaction.response.edit_message(content="Choisis un module :", view=new_view)
+
 class ReviewModal(discord.ui.Modal, title="Donner ton avis"):
     def __init__(self):
         super().__init__()
@@ -1146,7 +1083,7 @@ class ReviewModal(discord.ui.Modal, title="Donner ton avis"):
         channel = interaction.client.get_channel(REVIEW_CHANNEL_ID)
         if not channel:
             await interaction.response.send_message("❌ Salon avis introuvable.", ephemeral=True); return
-        embed = discord.Embed(title="⭐ Nouvel Avis", color=ACCENT)
+        embed = discord.Embed(title="⭐ Nouvel Avis", color=BLACK)
         embed.set_author(name=str(interaction.user), icon_url=interaction.user.display_avatar.url)
         embed.add_field(name="Note", value=f"**{self.note.value}/10**", inline=True)
         embed.add_field(name="Commentaire", value=self.commentaire.value, inline=False)
@@ -1161,98 +1098,28 @@ class ReviewReminderView(discord.ui.View):
     async def review_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(ReviewModal())
 
-# --- Panel v2 ---
 class PanelView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="Lancer une recherche", emoji=EMOJI_SEARCH, style=discord.ButtonStyle.primary, custom_id="panel_search", row=0)
+    @discord.ui.button(label="Lancer une recherche", emoji=EMOJI_SEARCH, style=discord.ButtonStyle.secondary, custom_id="panel_search", row=0)
     async def search_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_message("Choisis un module :", view=LaunchSearchView(), ephemeral=True)
 
-    @discord.ui.button(label="Mon profil", emoji="👤", style=discord.ButtonStyle.secondary, custom_id="panel_profile", row=0)
-    async def profile_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+    @discord.ui.button(label="Credits", emoji=EMOJI_CREDIT, style=discord.ButtonStyle.secondary, custom_id="panel_credits", row=0)
+    async def credits_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         member = interaction.user
-        cluster = get_cluster_id(member.id)
-        stats = load_stats()
-        u = stats.get("users", {}).get(str(member.id), {})
-        total = u.get("total", 0)
-        first = u.get("first", "N/A")
-        unlimited = is_unlimited(member.id)
-        credits_txt = "♾️ Illimité" if unlimited else f"{get_credits(cluster, member.id)}/{DAILY_CREDITS}"
-        embed = discord.Embed(title="👤 Mon profil", color=ACCENT)
-        embed.add_field(name="Utilisateur", value=member.mention, inline=False)
-        embed.add_field(name="Crédits aujourd'hui", value=credits_txt, inline=True)
-        embed.add_field(name="Recherches totales", value=str(total), inline=True)
-        embed.add_field(name="Première utilisation", value=first, inline=False)
+        if is_unlimited(member.id):
+            embed = discord.Embed(title="💳 Tes crédits", description="♾️ Recherches illimitées.", color=BLACK)
+        else:
+            cluster = get_cluster_id(member.id)
+            embed = discord.Embed(title="💳 Tes crédits", description=f"Il te reste {get_credits(cluster, member.id)} recherche(s) aujourd'hui.", color=BLACK)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @discord.ui.button(label="Historique", emoji="📜", style=discord.ButtonStyle.secondary, custom_id="panel_history", row=0)
-    async def history_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        hist = load_history().get(str(interaction.user.id), [])
-        if not hist:
-            await interaction.response.send_message("📜 Aucune recherche dans ton historique.", ephemeral=True)
-            return
-        lines = ["```", "Tes 10 dernières recherches :", ""]
-        for h in hist:
-            icon = "✅" if h.get("ok") else "❌"
-            at = h.get("at", "")[:16].replace("T", " ")
-            lines.append(f"{icon} {h.get('module')} — {h.get('query')}  ({at})")
-        lines.append("```")
-        await interaction.response.send_message("\n".join(lines), ephemeral=True)
-
-    @discord.ui.button(label="Statut", emoji="🟢", style=discord.ButtonStyle.secondary, custom_id="panel_status", row=0)
-    async def status_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.defer(ephemeral=True)
-        # Ping rapide des services
-        breach_ok = False
-        arees_ok = 0
-        ipgeo_ok = bool(IPGEO_API_KEY)
-        try:
-            timeout = aiohttp.ClientTimeout(total=8)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(f"{BASE_URL}/stats", headers={"Authorization": f"Bearer {API_KEY}"}) as r:
-                    breach_ok = r.status == 200
-        except Exception:
-            breach_ok = False
-        for key in AREES_API_KEYS:
-            try:
-                timeout = aiohttp.ClientTimeout(total=8)
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.get(f"{AREES_BASE}/stats", headers={"Authorization": f"Bearer {key}"}) as r:
-                        if r.status == 200:
-                            arees_ok += 1
-            except Exception:
-                pass
-        def icon(ok): return "🟢" if ok else "🔴"
-        embed = discord.Embed(title="🟢 Statut des services", color=ACCENT)
-        embed.add_field(name="BreachScan", value=icon(breach_ok) + (" Opérationnel" if breach_ok else " Indisponible"), inline=False)
-        embed.add_field(name="Arees (Discord History)", value=icon(arees_ok > 0) + f" {arees_ok}/{len(AREES_API_KEYS)} clés actives", inline=False)
-        embed.add_field(name="IPGeolocation", value=icon(ipgeo_ok) + (" Clé configurée" if ipgeo_ok else " Clé manquante"), inline=False)
-        embed.set_footer(text=f"DataFix v{BOT_VERSION}")
-        await interaction.followup.send(embed=embed, ephemeral=True)
-
-    @discord.ui.button(label="Aide", emoji="❓", style=discord.ButtonStyle.secondary, custom_id="panel_help", row=1)
-    async def help_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        modules_txt = "\n".join(f"• **{m['label']}** — {m['desc']}" for m in list(MODULES.values())[:10])
-        embed = discord.Embed(title="❓ Aide DataFix", color=ACCENT)
-        embed.add_field(name="Modules disponibles", value=modules_txt[:1024], inline=False)
-        embed.add_field(name="Commandes", value="`/panel` — ouvrir ce panel\n`+addcredit @user N` — ajouter des crédits (admin)\n`/stats` — statistiques (admin)", inline=False)
-        embed.set_footer(text=f"DataFix v{BOT_VERSION}")
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-
-    @discord.ui.button(label="Avis", emoji=EMOJI_AVIS, style=discord.ButtonStyle.secondary, custom_id="panel_review", row=1)
+    @discord.ui.button(label="Avis", emoji=EMOJI_AVIS, style=discord.ButtonStyle.secondary, custom_id="panel_review", row=0)
     async def review_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(ReviewModal())
 
-    @discord.ui.button(label="Actualiser", emoji="🔄", style=discord.ButtonStyle.secondary, custom_id="panel_refresh", row=1)
-    async def refresh_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        member = interaction.user
-        cluster = get_cluster_id(member.id)
-        embed = build_panel_embed(member, cluster)
-        await interaction.response.edit_message(embed=embed)
-
-# --- Bot ---
 class DataFixBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
@@ -1279,90 +1146,44 @@ async def addcredit(ctx, member: discord.Member, amount: int):
     embed = discord.Embed(
         title="✅ Crédits ajoutés",
         description=f"{amount} crédit(s) ajouté(s) à {member.mention}.\nNouveau solde : **{get_credits(str(member.id), member.id)}**.",
-        color=ACCENT
+        color=BLACK
     )
     await ctx.send(embed=embed)
 
-def build_panel_embed(member=None, cluster=None):
+def build_panel_embed():
     embed = discord.Embed(
         title="DataFix — Panel",
         description=(
-            "Explorez les bases de données, réseaux sociaux, IP et documents publics depuis un seul panel.\n"
+            "Explorez les bases de données, réseaux sociaux, IP et documents publics depuis un seul panel.\n\n"
+            f"{EMOJI_ONLINE} **Services**\n"
+            "```diff\n+ En ligne\n```"
         ),
-        color=ACCENT
+        color=BLACK
     )
-    embed.add_field(
-        name="🟢 Services",
-        value="```diff\n+ En ligne\n```",
-        inline=False
-    )
-    if member:
-        if cluster is None:
-            cluster = get_cluster_id(member.id)
-        if is_unlimited(member.id):
-            credits_txt = "♾️ Illimité"
-        else:
-            credits_txt = f"{get_credits(cluster, member.id)}/{DAILY_CREDITS} aujourd'hui"
-        embed.add_field(name="💳 Tes crédits", value=credits_txt, inline=True)
-        embed.add_field(name="👤 Utilisateur", value=member.mention, inline=True)
-    if os.path.exists(BANNER_PATH):
-        embed.set_image(url="attachment://banner.png")
-    embed.set_footer(text=f"DataFix • Panel • v{BOT_VERSION}")
+    if os.path.exists(BANNER_PATH): embed.set_image(url="attachment://banner.png")
+    embed.set_footer(text="DataFix • Panel")
     return embed
 
 @bot.command(name="panel")
 async def panel(ctx):
-    cluster = get_cluster_id(ctx.author.id)
-    embed = build_panel_embed(ctx.author, cluster)
     if os.path.exists(BANNER_PATH):
         file = discord.File(BANNER_PATH, filename="banner.png")
-        await ctx.send(embed=embed, view=PanelView(), file=file)
+        await ctx.send(embed=build_panel_embed(), view=PanelView(), file=file)
     else:
-        await ctx.send(embed=embed, view=PanelView())
+        await ctx.send(embed=build_panel_embed(), view=PanelView())
 
 @bot.tree.command(name="panel", description="Ouvrir le panel DataFix")
 async def slash_panel(interaction: discord.Interaction):
-    cluster = get_cluster_id(interaction.user.id)
-    embed = build_panel_embed(interaction.user, cluster)
     if os.path.exists(BANNER_PATH):
         file = discord.File(BANNER_PATH, filename="banner.png")
-        await interaction.response.send_message(embed=embed, view=PanelView(), file=file)
+        await interaction.response.send_message(embed=build_panel_embed(), view=PanelView(), file=file)
     else:
-        await interaction.response.send_message(embed=embed, view=PanelView())
-
-# --- Commande /stats (admin) ---
-@bot.tree.command(name="stats", description="Statistiques du bot (admin)")
-async def slash_stats(interaction: discord.Interaction):
-    is_admin = interaction.user.guild_permissions.administrator
-    has_role = ADMIN_ROLE_ID and any(r.id == ADMIN_ROLE_ID for r in interaction.user.roles)
-    if not (is_admin or has_role):
-        await interaction.response.send_message("❌ Commande réservée aux admins.", ephemeral=True)
-        return
-    stats = load_stats()
-    searches = stats.get("searches", 0)
-    success = stats.get("success", 0)
-    fail = stats.get("fail", 0)
-    rate = (success / searches * 100) if searches else 0
-    mods = stats.get("modules", {})
-    top_mod = max(mods.items(), key=lambda x: x[1]) if mods else ("N/A", 0)
-    users = stats.get("users", {})
-    today = datetime.date.today().isoformat()
-    active_today = sum(1 for u in users.values() if u.get("date") == today)
-    embed = discord.Embed(title="📊 Statistiques DataFix", color=ACCENT)
-    embed.add_field(name="Recherches totales", value=str(searches), inline=True)
-    embed.add_field(name="Succès / Échecs", value=f"{success} / {fail}", inline=True)
-    embed.add_field(name="Taux de succès", value=f"{rate:.1f}%", inline=True)
-    embed.add_field(name="Module le plus utilisé", value=f"{top_mod[0]} ({top_mod[1]})", inline=True)
-    embed.add_field(name="Utilisateurs actifs aujourd'hui", value=str(active_today), inline=True)
-    embed.add_field(name="Utilisateurs uniques", value=str(len(users)), inline=True)
-    embed.set_footer(text=f"DataFix v{BOT_VERSION}")
-    await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.response.send_message(embed=build_panel_embed(), view=PanelView())
 
 @bot.event
 async def on_ready():
     print(f"✅ Connecté en tant que {bot.user}")
     await bot.change_presence(status=discord.Status.dnd, activity=discord.Activity(type=discord.ActivityType.watching, name="DataFix"))
-    await verify_arees_keys()
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
