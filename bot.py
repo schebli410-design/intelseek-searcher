@@ -429,6 +429,31 @@ def extract_records(results):
             records.append({"dataset": str(ds), "data": d})
     return [r for r in records if record_has_data(r)]
 
+HIDDEN_KEYS = {
+    "creation", "created_at", "createdat", "created",
+    "updated_at", "updatedat", "updated",
+    "timestamp", "date_creation", "datecreation",
+}
+
+def fmt_value(key, val):
+    if key in ("date_naissance", "naissance") and val:
+        age_str = ""
+        m = re.search(r"(\d{2})/(\d{2})/(\d{4})", str(val))
+        if m:
+            day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        else:
+            m = re.search(r"(\d{4})-(\d{2})-(\d{2})", str(val))
+            if m:
+                year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            else:
+                year = month = day = None
+        if year:
+            today = datetime.date.today()
+            age = today.year - year - ((today.month, today.day) < (month, day))
+            age_str = f" ({age} ans)"
+        return f"{val}{age_str}"
+    return val
+
 # ==================== EXPORT TXT ====================
 async def export_results(interaction: discord.Interaction, records, query, current_index=0):
     await interaction.response.defer(ephemeral=True)
@@ -436,16 +461,11 @@ async def export_results(interaction: discord.Interaction, records, query, curre
     raw = rec.get("data", {})
     flat = flatten_dict(raw)
 
-    HIDDEN_KEYS = {
-        "creation", "created_at", "createdat", "created",
-        "updated_at", "updatedat", "updated",
-        "timestamp", "date_creation", "datecreation",
-    }
-
     lines = [
         f"Résultat {current_index+1}/{len(records)}",
         "Source : DataFix",
         f"Requête :{query}",
+        f"Résultats : {len(records)}",
         ""
     ]
 
@@ -459,26 +479,9 @@ async def export_results(interaction: discord.Interaction, records, query, curre
     used = set()
     for k in main_keys:
         if k in flat and not is_empty(flat[k]) and not is_parent_key(k):
-            val = flat[k]
+            val = fmt_value(k, flat[k])
             label = k.replace("_", " ").capitalize()
-            if k in ("date_naissance", "naissance") and val:
-                age_str = ""
-                m = re.search(r"(\d{2})/(\d{2})/(\d{4})", str(val))
-                if m:
-                    day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                else:
-                    m = re.search(r"(\d{4})-(\d{2})-(\d{2})", str(val))
-                    if m:
-                        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                    else:
-                        year = month = day = None
-                if year:
-                    today = datetime.date.today()
-                    age = today.year - year - ((today.month, today.day) < (month, day))
-                    age_str = f" ({age} ans)"
-                lines.append(f"• Date naissance : {val}{age_str}")
-            else:
-                lines.append(f"• {label} : {val}")
+            lines.append(f"• {label} : {val}")
             used.add(k)
 
     parent_keys = [k for k in flat if k.startswith("parent_") and not is_empty(flat[k])]
@@ -581,15 +584,10 @@ class UniversalPaginator(discord.ui.View):
         raw = rec.get("data", {})
         flat = flatten_dict(raw)
 
-        HIDDEN_KEYS = {
-            "creation", "created_at", "createdat", "created",
-            "updated_at", "updatedat", "updated",
-            "timestamp", "date_creation", "datecreation",
-        }
-
         lines = ["```"]
         lines.append("Source : DataFix")
         lines.append(f"Requête :{self.query}")
+        lines.append(f"Résultats : {self.total}")
 
         def add_line(label, value):
             if is_empty(value):
@@ -606,26 +604,9 @@ class UniversalPaginator(discord.ui.View):
             used = set()
             for k in main_keys:
                 if k in flat and not is_empty(flat[k]):
-                    val = flat[k]
+                    val = fmt_value(k, flat[k])
                     label = k.replace("_", " ").capitalize()
-                    if k in ("date_naissance", "naissance") and val:
-                        age_str = ""
-                        m = re.search(r"(\d{2})/(\d{2})/(\d{4})", str(val))
-                        if m:
-                            day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                        else:
-                            m = re.search(r"(\d{4})-(\d{2})-(\d{2})", str(val))
-                            if m:
-                                year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                            else:
-                                year = month = day = None
-                        if year:
-                            today = datetime.date.today()
-                            age = today.year - year - ((today.month, today.day) < (month, day))
-                            age_str = f" ({age} ans)"
-                        add_line("Date naissance", f"{val}{age_str}")
-                    else:
-                        add_line(label, val)
+                    add_line(label, val)
                     used.add(k)
 
             parent_keys = [k for k in flat if k.startswith("parent_") and not is_empty(flat[k])]
@@ -657,7 +638,7 @@ class UniversalPaginator(discord.ui.View):
             ]
 
             for k in other_keys:
-                v = flat[k]
+                v = fmt_value(k, flat[k])
                 label = k.replace("_", " ").capitalize()
                 if isinstance(v, list):
                     if len(v) == 1:
@@ -905,6 +886,7 @@ async def execute_discord_names(interaction: discord.Interaction, user_id_str: s
     lines = ["```"]
     lines.append("Source : DataFix")
     lines.append(f"Requête :{user_id_str}")
+    lines.append(f"Résultats : {len(usernames) + len(display_names)}")
     lines.append("─────")
     lines.append("PREVIOUS NAMES")
     lines.append("─────")
@@ -1173,12 +1155,12 @@ class DataFixBot(commands.Bot):
 
 bot = DataFixBot()
 
-# ==================== COMMANDES PRÉFIXE ====================
 def is_staff(member: discord.Member):
     return member.guild_permissions.administrator or any(
         role.id in (CREDIT_MANAGER_ROLE_ID, ADMIN_ROLE_ID) for role in member.roles
     )
 
+# ==================== COMMANDES PRÉFIXE ====================
 @bot.command(name="addcredit")
 async def addcredit(ctx, member: discord.Member, amount: int):
     if not is_staff(ctx.author):
