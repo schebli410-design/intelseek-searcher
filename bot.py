@@ -395,14 +395,11 @@ async def export_results(interaction: discord.Interaction, records, query, curre
     lines = [
         f"--- Résultat {current_index+1}/{len(records)} ---",
         f"Requête envoyée : {query}",
-        f"Source : {rec.get('dataset', 'Inconnu')}",
+        f"Source : DataFix",
         ""
     ]
 
-    lines.append("─────────")
-    lines.append("Requête :")
-    lines.append(f"  • {query}")
-    lines.append("─────────")
+    lines.append(f"Requête :{query}")
 
     main_keys = [
         "civilite", "prenom", "nom", "date_naissance", "naissance",
@@ -439,6 +436,10 @@ async def export_results(interaction: discord.Interaction, records, query, curre
     parent_keys = [k for k in flat if k.startswith("parent_") and not is_empty(flat[k])]
     other_keys = [k for k in flat if k not in used and not k.startswith("parent_") and not is_empty(flat[k])]
 
+    for k in other_keys:
+        label = k.replace("_", " ").capitalize()
+        lines.append(f"• {label} : {flat[k]}")
+
     if parent_keys:
         lines.append("─────────────────────────────")
         lines.append("PARENTS")
@@ -446,14 +447,6 @@ async def export_results(interaction: discord.Interaction, records, query, curre
         for k in parent_keys:
             label = k.replace("parent_", "").replace("_", " ").lower()
             lines.append(f"• Parent {label} : {flat[k]}")
-
-    if other_keys:
-        lines.append("─────────────────────────────")
-        lines.append("AUTRES INFOS")
-        lines.append("─────────────────────────────")
-        for k in other_keys:
-            label = k.replace("_", " ").capitalize()
-            lines.append(f"• {label} : {flat[k]}")
 
     content = "\n".join(lines)
     buffer = io.BytesIO(content.encode("utf-8"))
@@ -513,10 +506,7 @@ class UniversalPaginator(discord.ui.View):
         lines.append(f"Panel • {idx+1}/{len(self.records)}")
         lines.append("")
         lines.append(f"Source : DataFix")
-        lines.append("─────────")
-        lines.append("Requête :")
-        lines.append(f"  • {self.query}")
-        lines.append("─────────")
+        lines.append(f"Requête :{self.query}")
 
         if self.module_key == "discord":
             lines.append("─────────────────────────────")
@@ -573,26 +563,35 @@ class UniversalPaginator(discord.ui.View):
                     add_line(f"Parent {label}", flat[k])
 
             if other_keys:
-                lines.append("─────────────────────────────")
-                lines.append("AUTRES INFOS")
-                lines.append("─────────────────────────────")
                 for k in other_keys:
                     label = k.replace("_", " ").capitalize()
                     add_line(label, flat[k])
         else:
             flat = flatten_dict(raw)
-            for k, v in flat.items():
-                if is_empty(v): continue
+
+            parent_keys = [k for k in flat if k.startswith("parent_") and not is_empty(flat[k])]
+            other_keys = [k for k in flat if not k.startswith("parent_") and not is_empty(flat[k])]
+
+            for k in other_keys:
+                v = flat[k]
                 label = k.replace("_", " ").capitalize()
-                lines.append("")
-                lines.append("─────────────────────────────")
                 if isinstance(v, list):
-                    if len(v) == 1: lines.append(f"• {label} : {v[0]}")
+                    if len(v) == 1:
+                        lines.append(f"• {label} : {v[0]}")
                     else:
                         lines.append(f"• {label} :")
-                        for item in v: lines.append(f"  • {item}")
+                        for item in v:
+                            lines.append(f"  • {item}")
                 else:
                     lines.append(f"• {label} : {v}")
+
+            if parent_keys:
+                lines.append("─────────────────────────────")
+                lines.append("PARENTS")
+                lines.append("─────────────────────────────")
+                for k in parent_keys:
+                    label = k.replace("parent_", "").replace("_", " ").lower()
+                    lines.append(f"• Parent {label} : {flat[k]}")
 
         lines.append("")
         lines.append("```")
@@ -757,10 +756,7 @@ async def execute_discord_names(interaction: discord.Interaction, user_id_str: s
     lines.append("Panel • 1/1")
     lines.append("")
     lines.append("Source : DataFix")
-    lines.append("─────────")
-    lines.append("Requête :")
-    lines.append(f"  • {user_id_str}")
-    lines.append("─────────")
+    lines.append(f"Requête :{user_id_str}")
     lines.append("─────────────────────────────")
     lines.append("PREVIOUS NAMES")
     lines.append("─────────────────────────────")
