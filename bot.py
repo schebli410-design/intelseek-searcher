@@ -22,6 +22,17 @@ BASE_URL = "https://breachscan.bio/api/public/v1"
 IPGEO_BASE = "https://api.ipgeolocation.io/v3/ipgeo"
 REVIEW_CHANNEL_ID = int(os.getenv("REVIEW_CHANNEL_ID", "1584429091455770774"))
 
+# --- Arees API (Discord History / Previous Names) ---
+AREES_BASE = "https://arees.top/api/external/v1"
+
+AREES_API_KEYS = [
+    k.strip() for k in (os.getenv("AREES_API_KEYS", "") or "").split(",") if k.strip()
+] or [
+    "ares_ext_ICI34sMyzvyiyxVdMEa5DzMUZZ8flSNj6aVgmulz-YQ",
+    "ares_ext_k5PmUkQJn0jTW8N7rrBu8dluLClvX-bPQX35B_lZ5Do",
+    "ares_ext_VXzzB53NaWD6FtoSi2tCpeXYAZH9N8WBYHnsH6UxtUA",
+]
+
 UNLIMITED_IDS = {
     int(os.getenv("UNLIMITED_ID_1", "365865004429213697")),
     int(os.getenv("UNLIMITED_ID_2", "1570597577827549195")),
@@ -187,7 +198,7 @@ MODULES = {
     "advanced": {"label": "Recherche Avancée", "emoji": EMOJI_LOUPE, "desc": "Recherche multi-critères.", "example": "Formulaire"},
     "ip": {"label": "IP Lookup", "emoji": EMOJI_LOUPE, "desc": "Géolocalisation, FAI, sécurité d'une IP.", "example": "91.128.103.196"},
     "all": {"label": "Tout (All)", "emoji": EMOJI_FICHIER, "desc": "Toutes les bases en même temps.", "example": "nom, email, IP, pseudo"},
-    "discord": {"label": "Discord", "emoji": EMOJI_DC, "desc": "Module temporairement indisponible.", "example": "Indisponible", "offline": True},
+    "discord": {"label": "Discord", "emoji": EMOJI_DC, "desc": "Historique des pseudos (previous names) d'un ID Discord.", "example": "123456789012345678"},
     "snapchat": {"label": "Snapchat", "emoji": EMOJI_SNAP, "desc": "Username et anciens usernames.", "example": "username"},
     "tiktok": {"label": "TikTok", "emoji": EMOJI_TIKTOK, "desc": "Email ou téléphone.", "example": "email ou téléphone"},
     "youtube": {"label": "YouTube", "emoji": EMOJI_YOUTUBE, "desc": "Chaîne YouTube.", "example": "nom de chaîne"},
@@ -233,6 +244,87 @@ async def api_request(endpoint, params=None):
                 continue
             return 500, {"success": False, "code": "CLIENT_ERROR", "error": "Erreur réseau."}
     return 502, {"success": False, "code": "NO_RESULT", "error": "Aucun résultat trouvé."}
+
+# --- Rotation des clés Arees ---
+_AREES_KEY_INDEX = 0
+_AREES_KEY_LOCK = asyncio.Lock()
+
+async def _next_arees_key():
+    global _AREES_KEY_INDEX
+    if not AREES_API_KEYS:
+        return None
+    async with _AREES_KEY_LOCK:
+        idx = _AREES_KEY_INDEX % len(AREES_API_KEYS)
+        _AREES_KEY_INDEX = (idx + 1) % len(AREES_API_KEYS)
+        return AREES_API_KEYS[idx]
+
+async def arees_request(endpoint, params=None):
+    if not AREES_API_KEYS:
+        return 500, {"success": False, "code": "NO_KEY", "error": "Aucune clé API Arees configurée."}
+
+    timeout = aiohttp.ClientTimeout(total=25)
+    last_status = 500
+    last_data = {"success": False, "code": "CLIENT_ERROR", "error": "Erreur réseau."}
+
+    for _key_attempt in range(len(AREES_API_KEYS)):
+        key = await _next_arees_key()
+        if not key:
+            break
+        headers = {"Authorization": f"Bearer {key}"}
+
+        for attempt in range(3):
+            try:
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.get(f"{AREES_BASE}{endpoint}", headers=headers, params=params) as resp:
+                        text = await resp.text()
+                        status = resp.status
+
+                        if status == 429:
+                            retry_after = resp.headers.get("Retry-After", "5")
+                            try:
+                                wait = min(int(retry_after), 10)
+                            except Exception:
+                                wait = 5
+                            if attempt < 2:
+                                await asyncio.sleep(wait)
+                                continue
+                            last_status = status
+                            last_data = {"success": False, "code": "RATE_LIMITED", "error": "Limite de requêtes atteinte."}
+                            break
+
+                        if status in (502, 503, 504) and attempt < 2:
+                            await asyncio.sleep(2 * (attempt + 1))
+                            continue
+
+                        try:
+                            data = json.loads(text)
+                        except Exception:
+                            data = {"success": False, "code": "NO_RESULT", "error": "Aucun résultat trouvé."}
+
+                        code = str(data.get("code", ""))
+                        if status in (401, 403) or code in (
+                            "QUOTA_EXCEEDED", "RATE_LIMITED", "UNAUTHORIZED",
+                            "FORBIDDEN", "IP_NOT_ALLOWED"
+                        ):
+                            last_status, last_data = status, data
+                            break
+
+                        return status, data
+
+            except asyncio.TimeoutError:
+                if attempt < 2:
+                    await asyncio.sleep(2 * (attempt + 1))
+                    continue
+                last_status, last_data = 408, {"success": False, "code": "TIMEOUT", "error": "L'API n'a pas répondu à temps."}
+                break
+            except Exception:
+                if attempt < 2:
+                    await asyncio.sleep(2 * (attempt + 1))
+                    continue
+                last_status, last_data = 500, {"success": False, "code": "CLIENT_ERROR", "error": "Erreur réseau."}
+                break
+
+    return last_status, last_data
 
 async def ipgeo_request(ip: str):
     if not IPGEO_API_KEY:
@@ -308,7 +400,8 @@ async def export_results(interaction: discord.Interaction, records, query, curre
     ]
 
     lines.append("─────────")
-    lines.append("requette:")
+    lines.append("Requête :")
+    lines.append(f"  • {query}")
     lines.append("─────────")
 
     main_keys = [
@@ -346,13 +439,18 @@ async def export_results(interaction: discord.Interaction, records, query, curre
     parent_keys = [k for k in flat if k.startswith("parent_") and not is_empty(flat[k])]
     other_keys = [k for k in flat if k not in used and not k.startswith("parent_") and not is_empty(flat[k])]
 
-    if parent_keys or other_keys:
+    if parent_keys:
         lines.append("─────────────────────────────")
         lines.append("PARENTS")
         lines.append("─────────────────────────────")
         for k in parent_keys:
             label = k.replace("parent_", "").replace("_", " ").lower()
             lines.append(f"• Parent {label} : {flat[k]}")
+
+    if other_keys:
+        lines.append("─────────────────────────────")
+        lines.append("AUTRES INFOS")
+        lines.append("─────────────────────────────")
         for k in other_keys:
             label = k.replace("_", " ").capitalize()
             lines.append(f"• {label} : {flat[k]}")
@@ -414,7 +512,11 @@ class UniversalPaginator(discord.ui.View):
         lines.append("")
         lines.append(f"Panel • {idx+1}/{len(self.records)}")
         lines.append("")
-        lines.append(f"Source : {rec.get('dataset', 'Inconnu')}")
+        lines.append(f"Source : DataFix")
+        lines.append("─────────")
+        lines.append("Requête :")
+        lines.append(f"  • {self.query}")
+        lines.append("─────────")
 
         if self.module_key == "discord":
             lines.append("─────────────────────────────")
@@ -426,10 +528,6 @@ class UniversalPaginator(discord.ui.View):
             def add_line(label, value):
                 if is_empty(value): return
                 lines.append(f"• {label} : {value}")
-
-            lines.append("─────────")
-            lines.append("requette:")
-            lines.append("─────────")
 
             main_keys = [
                 "civilite", "prenom", "nom", "date_naissance", "naissance",
@@ -466,13 +564,18 @@ class UniversalPaginator(discord.ui.View):
             parent_keys = [k for k in flat if k.startswith("parent_") and not is_empty(flat[k])]
             other_keys = [k for k in flat if k not in used and not k.startswith("parent_") and not is_empty(flat[k])]
 
-            if parent_keys or other_keys:
+            if parent_keys:
                 lines.append("─────────────────────────────")
                 lines.append("PARENTS")
                 lines.append("─────────────────────────────")
                 for k in parent_keys:
                     label = k.replace("parent_", "").replace("_", " ").lower()
                     add_line(f"Parent {label}", flat[k])
+
+            if other_keys:
+                lines.append("─────────────────────────────")
+                lines.append("AUTRES INFOS")
+                lines.append("─────────────────────────────")
                 for k in other_keys:
                     label = k.replace("_", " ").capitalize()
                     add_line(label, flat[k])
@@ -601,7 +704,7 @@ async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, clust
         return default
     def yesno(v): return "✅ Oui" if v else "❌ Non" if isinstance(v, bool) else str(v)
     loc, asn, sec, abuse, tz, net, comp, ua = (data.get(x, {}) or {} for x in ("location","asn","security","abuse","time_zone","network","company","user_agent"))
-    lines = ["```", f"IP Lookup — {ip_str}", "", "Panel • 1/1", "", "Source : IPGeolocation", "", f"IP : {g(data, 'ip')}"]
+    lines = ["```", f"IP Lookup — {ip_str}", "", "Panel • 1/1", "", "Source : DataFix", "", f"IP : {g(data, 'ip')}"]
     lines += ["", "Localisation :", f"  • Pays : {g(loc,'country_name')} ({g(loc,'country_code2')})", f"  • Ville : {g(loc,'city')}", f"  • Région : {g(loc,'state_prov')}", f"  • Code postal : {g(loc,'zipcode')}", f"  • Latitude : {g(loc,'latitude')}", f"  • Longitude : {g(loc,'longitude')}"]
     lines += ["", "Réseau & FAI :", f"  • ASN : {g(asn,'as_number')} — {g(asn,'organization')}", f"  • Route : {g(net,'route')}", f"  • Entreprise : {g(comp,'name')}"]
     lines += ["", "Fuseau :", f"  • Nom : {g(tz,'name')}", f"  • Heure locale : {g(tz,'current_time')}"]
@@ -611,6 +714,85 @@ async def execute_ip_lookup(interaction: discord.Interaction, ip_str: str, clust
     lines += ["", "─────────────────────────────", "```"]
     desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
     if len(desc) > 3950: desc = desc[:3900] + "\n... [tronqué] ...\n```"
+    await interaction.followup.send(embed=discord.Embed(description=desc, color=BLACK), ephemeral=True)
+
+async def execute_discord_names(interaction: discord.Interaction, user_id_str: str, cluster_id: str, requester_id: int):
+    status, data = await arees_request(f"/users/{user_id_str}/names")
+    if status != 200 or not data.get("success"):
+        refund_credit(cluster_id, requester_id)
+        code = data.get("code", "ERROR")
+        err = str(data.get("error", "Erreur inconnue"))[:300]
+        embed = discord.Embed(
+            title="❌ Erreur Discord History",
+            description=f"Code : `{code}`\nMessage : {err}",
+            color=BLACK
+        )
+        await interaction.followup.send(embed=embed, ephemeral=True)
+        return
+
+    usernames = data.get("usernames", []) or []
+    display_names = data.get("displayNames", []) or []
+    guild_tags = data.get("guildTags", []) or []
+
+    if not (usernames or display_names or guild_tags):
+        refund_credit(cluster_id, requester_id)
+        embed = discord.Embed(
+            title="❌ Aucun résultat",
+            description=f"Aucun pseudo observé pour l'ID `{user_id_str}`.",
+            color=BLACK
+        )
+        await interaction.followup.send(embed=embed, ephemeral=True)
+        return
+
+    def fmt_date(d):
+        if not d: return "N/A"
+        try:
+            return datetime.datetime.fromisoformat(d.replace("Z", "+00:00")).strftime("%d/%m/%Y %H:%M")
+        except Exception:
+            return str(d)
+
+    lines = ["```"]
+    lines.append(f"Discord History — {user_id_str}")
+    lines.append("")
+    lines.append("Panel • 1/1")
+    lines.append("")
+    lines.append("Source : DataFix")
+    lines.append("─────────")
+    lines.append("Requête :")
+    lines.append(f"  • {user_id_str}")
+    lines.append("─────────")
+    lines.append("─────────────────────────────")
+    lines.append("PREVIOUS NAMES")
+    lines.append("─────────────────────────────")
+
+    if usernames:
+        lines.append("")
+        lines.append("Usernames :")
+        for u in sorted(usernames, key=lambda x: x.get("observedAt") or "", reverse=True):
+            val = u.get("value") or "N/A"
+            lines.append(f"  • {val}  ({fmt_date(u.get('observedAt'))})")
+
+    if display_names:
+        lines.append("")
+        lines.append("Display names :")
+        for d in sorted(display_names, key=lambda x: x.get("observedAt") or "", reverse=True):
+            val = d.get("value") or "N/A"
+            lines.append(f"  • {val}  ({fmt_date(d.get('observedAt'))})")
+
+    if guild_tags:
+        lines.append("")
+        lines.append("Guild tags :")
+        for g in sorted(guild_tags, key=lambda x: x.get("observedAt") or "", reverse=True):
+            val = g.get("value") or "N/A"
+            lines.append(f"  • {val}  ({fmt_date(g.get('observedAt'))})")
+
+    lines.append("")
+    lines.append("─────────────────────────────")
+    lines.append("```")
+
+    desc = re.sub(r"<a?:\w+:\d+>", "", "\n".join(lines))
+    if len(desc) > 3950:
+        desc = desc[:3900] + "\n... [tronqué] ...\n```"
     await interaction.followup.send(embed=discord.Embed(description=desc, color=BLACK), ephemeral=True)
 
 class AdvancedModal(discord.ui.Modal, title="Recherche Avancée"):
@@ -655,7 +837,7 @@ class AdvancedModal(discord.ui.Modal, title="Recherche Avancée"):
             refund_credit(cluster, member.id)
             await interaction.response.send_message("❌ Remplis au moins un champ.", ephemeral=True); return
         await interaction.response.defer(ephemeral=True)
-        await execute_search(interaction, "advanced", " ".join(parts), cluster, member.id)
+        await execute_search(interaction, "advanced", " ".join(parts), cluster, member.id, cost_credit=False)
 
 class IPModal(discord.ui.Modal, title="IP Lookup"):
     def __init__(self):
@@ -670,6 +852,33 @@ class IPModal(discord.ui.Modal, title="IP Lookup"):
         await interaction.response.defer(ephemeral=True)
         await execute_ip_lookup(interaction, self.ip.value.strip(), cluster, member.id)
 
+class DiscordNamesModal(discord.ui.Modal, title="Discord History — Previous Names"):
+    def __init__(self):
+        super().__init__()
+        self.user_id = discord.ui.TextInput(
+            label="ID Discord (snowflake)",
+            placeholder="123456789012345678",
+            min_length=15,
+            max_length=25,
+            required=True
+        )
+        self.add_item(self.user_id)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        member = interaction.user
+        cluster = get_cluster_id(member.id)
+        uid = self.user_id.value.strip()
+        if not uid.isdigit() or not (15 <= len(uid) <= 25):
+            await interaction.response.send_message(
+                "❌ ID Discord invalide (15 à 25 chiffres).", ephemeral=True
+            )
+            return
+        if not is_unlimited(member.id) and not use_credit(cluster, member.id):
+            await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        await execute_discord_names(interaction, uid, cluster, member.id)
+
 class RequestModal(discord.ui.Modal):
     def __init__(self, module_key):
         module = MODULES[module_key]
@@ -683,7 +892,7 @@ class RequestModal(discord.ui.Modal):
         if not is_unlimited(member.id) and not use_credit(cluster, member.id):
             await interaction.response.send_message("❌ Crédits épuisés.", ephemeral=True); return
         await interaction.response.defer(ephemeral=True)
-        await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id)
+        await execute_search(interaction, self.module_key, self.query.value.strip(), cluster, member.id, cost_credit=False)
 
 class ModuleSelect(discord.ui.Select):
     def __init__(self):
@@ -707,6 +916,7 @@ class ModuleSelect(discord.ui.Select):
             return
         if key == "advanced": await interaction.response.send_modal(AdvancedModal())
         elif key == "ip": await interaction.response.send_modal(IPModal())
+        elif key == "discord": await interaction.response.send_modal(DiscordNamesModal())
         else: await interaction.response.send_modal(RequestModal(key))
 
 class LaunchSearchView(discord.ui.View):
