@@ -27,7 +27,20 @@ DEFAULT_AREES_KEYS = [
     "ares_ext_ICI34sMyzvyiyxVdMEa5DzMUZZ8flSNj6aVgmulz-YQ",
     "ares_ext_k5PmUkQJn0jTW8N7rrBu8dluLClvX-bPQX35B_lZ5Do",
     "ares_ext_VXzzB53NaWD6FtoSi2tCpeXYAZH9N8WBYHnsH6UxtUA",
+    "ares_ext_LO_p71nS9VQT4or49lp_y4E_6u6LMrxFulF2EPOZa9s",
 ]
+
+# Réponses légitimes "aucun résultat" → on s'arrête, PAS de fallback
+AREES_NO_RESULT_CODES = {
+    "NO_RESULT", "NOT_FOUND", "USER_NOT_FOUND", "EMPTY", "NO_DATA", "EMPTY_RESULT"
+}
+
+# Erreurs liées à la clé / à l'API → on essaie la clé suivante
+AREES_KEY_ERROR_CODES = {
+    "QUOTA_EXCEEDED", "RATE_LIMITED", "UNAUTHORIZED", "FORBIDDEN",
+    "IP_NOT_ALLOWED", "INVALID_KEY", "NO_KEY", "API_ERROR",
+    "SERVER_ERROR", "INTERNAL_ERROR", "TIMEOUT", "CLIENT_ERROR",
+}
 
 UNLIMITED_IDS = {
     int(os.getenv("UNLIMITED_ID_1", "365865004429213697")),
@@ -306,63 +319,86 @@ async def api_request(endpoint, params=None):
             return 500, {"success": False, "code": "CLIENT_ERROR", "error": "Erreur réseau."}
     return 502, {"success": False, "code": "NO_RESULT", "error": "Aucun résultat trouvé."}
 
+
+def _arees_is_no_result(status, data):
+    """True si l'API a répondu légitimement 'aucun résultat' (pas de fallback)."""
+    if isinstance(data, dict):
+        code = str(data.get("code", "")).upper()
+        if code in AREES_NO_RESULT_CODES:
+            return True
+        if status == 200 and data.get("success") is True:
+            return True
+    return False
+
+
+def _arees_is_key_error(status, data):
+    """True si l'erreur vient de la clé / de l'API (→ essayer la clé suivante)."""
+    if status in (401, 403, 429, 408):
+        return True
+    if status >= 500:
+        return True
+    if isinstance(data, dict):
+        code = str(data.get("code", "")).upper()
+        if code in AREES_KEY_ERROR_CODES:
+            return True
+        if data.get("success") is False and code not in AREES_NO_RESULT_CODES:
+            return True
+    return False
+
+
 async def arees_request(endpoint, params=None):
     keys = get_arees_keys()
     if not keys:
         return 500, {"success": False, "code": "NO_KEY", "error": "Aucune clé API Arees configurée."}
+
     timeout = aiohttp.ClientTimeout(total=25)
     last_status = 500
     last_data = {"success": False, "code": "CLIENT_ERROR", "error": "Erreur réseau."}
 
+    # On parcourt toutes les clés enregistrées (DEFAULT + +addkey + env).
+    # Dès qu'une clé renvoie une erreur API → on passe à la suivante
+    # avec la MÊME requête. Si une clé renvoie "aucun résultat" → stop.
     for _ in range(len(keys)):
         key = await _next_arees_key()
         if not key:
             break
         headers = {"Authorization": f"Bearer {key}"}
-        for attempt in range(3):
-            try:
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.get(f"{AREES_BASE}{endpoint}", headers=headers, params=params) as resp:
-                        text = await resp.text()
-                        status = resp.status
-                        if status == 429:
-                            try:
-                                wait = min(int(resp.headers.get("Retry-After", "5")), 10)
-                            except Exception:
-                                wait = 5
-                            if attempt < 2:
-                                await asyncio.sleep(wait)
-                                continue
-                            last_status = status
-                            last_data = {"success": False, "code": "RATE_LIMITED", "error": "Limite de requêtes atteinte."}
-                            break
-                        if status in (502, 503, 504) and attempt < 2:
-                            await asyncio.sleep(2 * (attempt + 1))
-                            continue
-                        try:
-                            data = json.loads(text)
-                        except Exception:
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(f"{AREES_BASE}{endpoint}", headers=headers, params=params) as resp:
+                    text = await resp.text()
+                    status = resp.status
+                    try:
+                        data = json.loads(text)
+                    except Exception:
+                        if status == 200:
                             data = {"success": False, "code": "NO_RESULT", "error": "Aucun résultat trouvé."}
-                        code = str(data.get("code", ""))
-                        if status in (401, 403) or code in (
-                            "QUOTA_EXCEEDED", "RATE_LIMITED", "UNAUTHORIZED", "FORBIDDEN", "IP_NOT_ALLOWED"
-                        ):
-                            last_status, last_data = status, data
-                            break
+                        else:
+                            data = {"success": False, "code": "API_ERROR", "error": f"Réponse invalide (HTTP {status})."}
+
+                    # 1) Aucun résultat légitime → réponse finale, pas de fallback
+                    if _arees_is_no_result(status, data):
                         return status, data
-            except asyncio.TimeoutError:
-                if attempt < 2:
-                    await asyncio.sleep(2 * (attempt + 1))
-                    continue
-                last_status, last_data = 408, {"success": False, "code": "TIMEOUT", "error": "L'API n'a pas répondu à temps."}
-                break
-            except Exception:
-                if attempt < 2:
-                    await asyncio.sleep(2 * (attempt + 1))
-                    continue
-                last_status, last_data = 500, {"success": False, "code": "CLIENT_ERROR", "error": "Erreur réseau."}
-                break
+
+                    # 2) Erreur API / clé → on tente la clé suivante
+                    if _arees_is_key_error(status, data):
+                        last_status, last_data = status, data
+                        continue
+
+                    # 3) Réponse valide
+                    return status, data
+
+        except asyncio.TimeoutError:
+            last_status = 408
+            last_data = {"success": False, "code": "TIMEOUT", "error": "L'API n'a pas répondu à temps."}
+            continue
+        except Exception:
+            last_status = 500
+            last_data = {"success": False, "code": "CLIENT_ERROR", "error": "Erreur réseau."}
+            continue
+
     return last_status, last_data
+
 
 async def ipgeo_request(ip: str):
     if not IPGEO_API_KEY:
@@ -848,14 +884,27 @@ async def execute_discord_names(interaction: discord.Interaction, user_id_str: s
         return
 
     status, data = await arees_request(f"/users/{user_id_str}/names")
+    code = str(data.get("code", "")).upper()
+
+    # "Aucun résultat" légitime renvoyé par l'API → pas une erreur, pas de fallback
+    if code in AREES_NO_RESULT_CODES:
+        refund_credit(cluster_id, requester_id)
+        add_history(requester_id, "discord", user_id_str, False)
+        embed = discord.Embed(
+            title="❌ Aucun résultat",
+            description=f"Aucun pseudo observé pour l'ID `{user_id_str}`.",
+            color=BLACK
+        )
+        await interaction.followup.send(embed=embed, ephemeral=True)
+        return
+
     if status != 200 or not data.get("success"):
         refund_credit(cluster_id, requester_id)
         add_history(requester_id, "discord", user_id_str, False)
-        code = data.get("code", "ERROR")
         err = str(data.get("error", "Erreur inconnue"))[:300]
         embed = discord.Embed(
             title="❌ Erreur Discord History",
-            description=f"Code : `{code}`\nMessage : {err}",
+            description=f"Code : `{code or 'ERROR'}`\nMessage : {err}",
             color=BLACK
         )
         await interaction.followup.send(embed=embed, ephemeral=True)
@@ -1148,7 +1197,7 @@ class DataFixBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
         intents.message_content = True
-        super().__init__(command_prefix="+", intents=intents)
+        super().__init__(command_prefix="+", intents=intents, help_command=None)
 
     async def setup_hook(self):
         print("✅ Bot prêt (commandes préfixe).")
